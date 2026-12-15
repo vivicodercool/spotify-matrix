@@ -418,7 +418,7 @@ void DisplayManager::drawBootPetFrame(uint8_t step) {
 
   // Phoebe's fluffy white bichon / mini poodle-shih-tzu pup (16x15)
   static const char* const kDogFrames[3][15] = {
-    { // Pose 0: Sitting & smiling
+    { // Pose 0: Sitting & smiling (curly puff tail down at hip)
       "......WCCCW.....",
       ".....WCCCCCW....",
       "....SWWWWWWWS...",
@@ -428,14 +428,14 @@ void DisplayManager::drawBootPetFrame(uint8_t step) {
       "....S..WWW..S...",
       "......SWWWS.....",
       ".....WWCCCWW....",
+      ".....WWWWWWW....",
+      ".....WWWWWWW....",
       ".....WWWWWWW.WW.",
-      ".....WWWWWWWSWW.",
-      ".....WWWWWWWWW..",
-      ".....SWWSWWWS...",
+      ".....SWWSWWWSWW.",
       ".....WWS..WWS...",
       ".....WW...WW...."
     },
-    { // Pose 1: Left paw raised high-in, curly puff tail wags up
+    { // Pose 1: Left paw raised high-in, hip puff tail wags up
       "......WCCCW.....",
       ".....WCCCCCW....",
       "....SWWWWWWWS...",
@@ -443,16 +443,16 @@ void DisplayManager::drawBootPetFrame(uint8_t step) {
       "...SSWWCKCWWSS..",
       "...SS.WWPWW.SS..",
       ".CC.S..WWW..S...",
-      ".CW...SWWWS...WW",
-      "..WWWWWCCCWW.WWW",
-      "...WWWWWWWWWSWW.",
-      ".....WWWWWWWW...",
-      ".....WWWWWWWW...",
-      ".....SWWSWWWS...",
+      ".CW...SWWWS.....",
+      "..WWWWWCCCWW....",
+      "...WWWWWWWWW....",
+      ".....WWWWWWW.WW.",
+      ".....WWWWWWWSWW.",
+      ".....SWWSWWWSW..",
       "......WS..WWS...",
       "......W...WW...."
     },
-    { // Pose 2: Left paw swings out-left, curly puff tail wags down
+    { // Pose 2: Left paw swings out-left, hip puff tail wags down
       "......WCCCW.....",
       ".....WCCCCCW....",
       "....SWWWWWWWS...",
@@ -461,12 +461,12 @@ void DisplayManager::drawBootPetFrame(uint8_t step) {
       "...SS.WWPWW.SS..",
       "....S..WWW..S...",
       "CC....SWWWS.....",
-      "CWWW.WWCCCWW..WW",
-      "..WWWWWWWWWW.WWW",
-      ".....WWWWWWWSWW.",
-      ".....WWWWWWWW...",
-      ".....SWWSWWWS...",
-      "......WS..WWS...",
+      "CWWW.WWCCCWW....",
+      "..WWWWWWWWWW....",
+      ".....WWWWWWW....",
+      ".....WWWWWWW..WW",
+      ".....SWWSWWWSWWW",
+      "......WS..WWS.W.",
       "......W...WW...."
     }
   };
