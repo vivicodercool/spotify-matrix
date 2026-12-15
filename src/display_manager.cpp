@@ -392,39 +392,12 @@ void DisplayManager::drawWaitingVinylFrame(uint8_t step) {
   // Clear upper animation stage while keeping rounded border & bottom caption flicker-free
   matrix_->fillRect(4, 4, 56, 40, 0);
 
-  // Rotating vinyl record on the left
-  drawVinylSprite(21, 24, step);
+  // Spinning vinyl record + cute jumping heart
+  drawVinylSprite(26, 24, step);
 
-  // Cute bobbing musical note & heart
-  int16_t noteBob = (step & 0x02) ? -1 : 1;
-  drawMusicNoteSprite(38, 10 + noteBob, matrix_->color565(255, 205, 85));
-  drawHeartSprite(50, 11 - noteBob, matrix_->color565(255, 110, 145));
-
-  // 4 animated pastel/mint equalizer bars on the right
-  static const uint8_t eqHeights[8][4] = {
-    {6, 13, 9, 15},
-    {9, 16, 12, 10},
-    {13, 11, 16, 7},
-    {15, 7, 13, 11},
-    {11, 10, 8, 16},
-    {7, 15, 11, 13},
-    {10, 17, 15, 8},
-    {8, 12, 11, 14}
-  };
-  const uint8_t* h = eqHeights[step & 0x07];
-  uint16_t barCols[4] = {
-    matrix_->color565(30, 215, 96),
-    matrix_->color565(90, 230, 160),
-    matrix_->color565(255, 130, 165),
-    matrix_->color565(255, 200, 90)
-  };
-
-  for (int i = 0; i < 4; ++i) {
-    int bx = 38 + (i * 5);
-    int bh = h[i];
-    int by = 37 - bh;
-    matrix_->fillRect(bx, by, 3, bh, barCols[i]);
-  }
+  static const int8_t heartBounce[8] = {0, -2, -4, -5, -4, -2, 0, 0};
+  int16_t hy = 22 + heartBounce[step & 0x07];
+  drawHeartSprite(43, hy, matrix_->color565(255, 110, 145));
 }
 
 void DisplayManager::showWaitingForMusicScreen() {
@@ -437,7 +410,13 @@ void DisplayManager::showWaitingForMusicScreen() {
   uint16_t cream  = matrix_->color565(235, 225, 210);
 
   matrix_->drawRoundRect(0, 0, 64, 64, 7, border);
-  drawCenteredText("PLAY MUSIC", 49, cream);
+
+  // Move "PLAY" in by 1px (x=3) with symmetric 2px margins on both sides (x=3..25, x=32..60)
+  matrix_->setTextColor(cream);
+  matrix_->setCursor(3, 49);
+  matrix_->print("PLAY");
+  matrix_->setCursor(32, 49);
+  matrix_->print("MUSIC");
 
   animMode_ = AnimMode::WAITING_VINYL;
   animStep_ = 0;
