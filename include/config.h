@@ -44,6 +44,9 @@ namespace DisplayConfig {
   constexpr GiftProfile GIFT_PROFILE = GiftProfile::PHOEBE_DOG;
   constexpr const char* OWNER_LABEL  = (GIFT_PROFILE == GiftProfile::RYAN_CAT) ? "RYAN'S" : "PHOEBE'S";
 
+  // Who the recipient should contact if their Spotify account isn't allowlisted (fits 10 chars on the matrix)
+  constexpr const char* BUILDER_NAME = "Vivian";
+
   constexpr uint8_t DEFAULT_BRIGHTNESS = 110; // 0..255
   constexpr uint8_t MIN_BRIGHTNESS     = 20;
   constexpr uint8_t MAX_BRIGHTNESS     = 240;
@@ -74,5 +77,6 @@ namespace PortalConfig {
   constexpr const char* NVS_NAMESPACE = "spmatrix";
   constexpr uint32_t    RESET_HOLD_MS = 5000; // Hold UP + DOWN for 5s on boot to factory reset
   constexpr uint32_t    WIFI_LOST_PORTAL_AFTER_MS = 300000; // Reopen setup hotspot after 5 min offline
-  constexpr uint32_t    SETUP_SCREEN_FLIP_MS      = 7000;   // Alternate password text / join QR on the matrix
+  constexpr uint32_t    SETUP_QR_SHOW_MS          = 10000;  // Wi-Fi join QR (fastest path) is shown first and longest
+  constexpr uint32_t    SETUP_PASS_SHOW_MS        = 5000;   // then the typed-password view
 }

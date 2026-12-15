@@ -48,7 +48,7 @@ namespace {
   void enterQrSetupView() {
     g_showingQrScreen = true;
     g_waitingForFirstSong = false;
-    g_display.showQrSetupScreen(g_portal.localSetupUrl(), g_portal.localIpString(), g_qrTextFallback);
+    g_display.showQrSetupScreen(g_portal.localLoginUrl(), g_portal.localIpString(), g_qrTextFallback);
   }
 
   // Back to whatever the frame should be showing after the Wi-Fi setup portal took over the screen
@@ -297,7 +297,8 @@ void loop() {
         break;
 
       case PollResult::FORBIDDEN_403:
-        g_display.showStatusMessage("403 AUTH", "Open IP:", g_portal.localIpString().c_str(), 0xF800);
+        // Almost always: this Spotify account isn't on the app's User Management allowlist
+        g_display.showStatusMessage("ALMOST!", "Ask", DisplayConfig::BUILDER_NAME, 0xFD20);
         break;
 
       case PollResult::QUOTA_HALTED_429:

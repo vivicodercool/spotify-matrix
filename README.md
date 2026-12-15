@@ -28,8 +28,8 @@ Custom ESP32-S3 firmware for driving a **64x64 HUB75 RGB LED matrix** with an **
    ```text
    https://vivicodercool.github.io/spotify-matrix/callback.html
    ```
-3. Under **Settings → User Management**, add your **sister's** and **brother's** full names and Spotify account emails (Personal tier supports up to 5 allowlisted users; recipients do *not* need Spotify Premium).
-4. Copy your **Client ID** into `include/secrets.h` (git-ignored):
+3. Under **Settings → User Management**, add your **sister's** and **brother's** full names and Spotify account emails (Personal tier supports up to 5 allowlisted users; recipients do *not* need Spotify Premium). Ask each of them for the email shown under **Spotify → Account → Edit profile**: people often signed up with an old address or with Facebook/Apple, and a mismatch shows up on the frame as **ALMOST! Ask Vivian**.
+4. Copy your **Client ID** into `include/secrets.h` (git-ignored). The build fails if it's still the placeholder:
    ```cpp
    #define SPOTIFY_CLIENT_ID "paste_your_client_id_here"
    #define SPOTIFY_REDIRECT_URI "https://vivicodercool.github.io/spotify-matrix/callback.html"
@@ -54,8 +54,18 @@ pio run --target upload
 
 ## Gift Card Instructions (What to Include in the Box!)
 
-1. **Plug in** the power supply. The screen will say **`Join WiFi`** with a password, then switch to a QR code.
-2. On your phone, scan the QR code with your camera to join **`SpotifyMatrix-Setup`** (or join it from Wi-Fi settings using the password on the screen). Pick your home Wi-Fi on the page that opens and enter its password. If the page doesn't open by itself, go to `http://192.168.4.1`.
-3. Once connected, a **QR code** appears on the LED panel—scan it with your phone camera and tap **Connect with Spotify**!
-4. If your Wi-Fi password ever changes, the frame reopens `SpotifyMatrix-Setup` after about 5 minutes offline. Join it again the same way and enter the new password.
-5. Press the **UP / DOWN** buttons on the left edge anytime to adjust brightness. When you pause music for 3 minutes, the display automatically goes to sleep and wakes up the moment you press Play.
+**You'll need:** your phone, your home Wi-Fi password (2.4 GHz network), and the email you sign in to Spotify with. Takes about 3 minutes.
+
+1. **Plug in** the frame. After a few seconds it shows a **QR code**, then the Wi-Fi password, taking turns.
+2. **Connect it to Wi-Fi.** Scan the QR code with your phone camera and tap **Join** (or join the **`SpotifyMatrix-Setup`** Wi-Fi in Settings using the password on the screen). A setup page opens: pick your home Wi-Fi and enter its password.
+   - No page? On Android, tap the **"Sign in to Wi-Fi network"** notification. Otherwise, open a browser and go to `http://192.168.4.1`.
+   - Wrong password? The page tells you right away, so you can just try again.
+3. **Get your phone back on your home Wi-Fi.** When the page says *Connected!*, check your phone has rejoined your normal Wi-Fi (not mobile data or a guest network).
+4. **Link Spotify.** A new QR code appears on the frame. Scan it and sign in to Spotify **with the email you gave me**.
+5. **Play a song** on Spotify. The album cover shows up on the frame in a second or two.
+
+**Good to know**
+- If the frame says **ALMOST! Ask Vivian**, your Spotify email isn't on the frame's list yet. Text me the email you sign in to Spotify with.
+- If your Wi-Fi password changes, the frame brings back `SpotifyMatrix-Setup` after about 5 minutes offline. Join it the same way and enter the new password.
+- **UP / DOWN** buttons on the left edge change brightness. Hold **DOWN** for 2 seconds to show a QR code for the frame's settings page.
+- After 3 minutes paused, the screen goes to sleep and wakes up when you press Play.

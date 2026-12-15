@@ -3,6 +3,17 @@
 #include "secrets.h"
 
 #include <ArduinoJson.h>
+
+namespace {
+  constexpr bool cstrStartsWith(const char* s, const char* prefix) {
+    return *prefix == '\0' || (*s == *prefix && cstrStartsWith(s + 1, prefix + 1));
+  }
+  constexpr size_t cstrLen(const char* s) { return *s ? 1 + cstrLen(s + 1) : 0; }
+}
+
+// Catch an unconfigured build before it ships in a gift box
+static_assert(!cstrStartsWith(SPOTIFY_CLIENT_ID, "YOUR_") && cstrLen(SPOTIFY_CLIENT_ID) >= 16,
+              "Set SPOTIFY_CLIENT_ID in include/secrets.h (from the Spotify Developer Dashboard) before flashing.");
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
 
@@ -537,10 +548,11 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     (void)apiHttp_.getString();
     apiHttp_.end();
     haltedFor403_ = true;
-    lastError_ =
-      "403 Forbidden from Spotify. Check: (1) this user's Spotify email is added under "
-      "User Management in the Developer Dashboard (up to 5 users on Personal tier), "
-      "(2) the App Owner has active Spotify Premium, and (3) scope user-read-currently-playing was granted.";
+    // Shown to the recipient on the frame's page; builder-facing details go to the serial log
+    Serial.println("[Spotify] 403: check this user's email under User Management in the Developer Dashboard, "
+                   "that the app owner has Premium, and that user-read-currently-playing was granted.");
+    lastError_ = String("Spotify hasn't let this account use the frame yet. Send ") + DisplayConfig::BUILDER_NAME +
+                 " the email address you sign in to Spotify with, then tap Resume once they've added it.";
     return PollResult::FORBIDDEN_403;
   }
 

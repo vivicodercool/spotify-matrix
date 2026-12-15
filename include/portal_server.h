@@ -17,7 +17,8 @@ public:
   void handleClient();
 
   String localIpString() const;
-  String localSetupUrl() const;
+  String localSetupUrl() const;   // companion page (long-press QR)
+  String localLoginUrl() const;   // setup QR: straight to Spotify sign-in
   void wipeWifiAndReboot();
   // Wi-Fi has been down a long time: reopen the setup hotspot while still retrying the saved network.
   bool recoverLostWifi();

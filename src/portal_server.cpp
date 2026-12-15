@@ -321,7 +321,7 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   dns.start(53, "*", apIp);
 
   // The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code
-  bool showingJoinQr = false;
+  bool showingJoinQr = true;
   uint32_t lastScreenFlipMs = millis();
   display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
 
@@ -526,10 +526,10 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
             "</div><script>"
             "var t=document.getElementById('t'),m=document.getElementById('m'),r=document.getElementById('r'),v=document.getElementById('v'),f=0;"
             "function poll(){fetch('/status',{cache:'no-store'}).then(function(x){return x.json();}).then(function(s){f=0;"
-            "if(s.state=='ok'){t.textContent='Connected!';m.textContent='Scan the QR code on the frame when it appears.';v.style.animation='none';return;}"
+            "if(s.state=='ok'){t.textContent='Connected!';m.textContent=s.msg;v.style.animation='none';return;}"
             "if(s.state=='fail'){t.textContent='Couldn\\'t connect';m.textContent=s.msg;r.style.display='flex';v.style.animation='none';return;}"
             "setTimeout(poll,1000);}).catch(function(){f++;"
-            "if(f>10){t.textContent='Almost there';m.textContent='Your phone left the setup network. If a QR code is on the frame, you\\'re connected. If not, rejoin SpotifyMatrix-Setup and try again.';return;}"
+            "if(f>10){t.textContent='Almost there';m.textContent='Your phone left the setup network. If a QR code is on the frame, you\\'re connected: put your phone back on your home Wi-Fi and scan it. If not, rejoin SpotifyMatrix-Setup and try again.';return;}"
             "setTimeout(poll,1500);});}"
             "setTimeout(poll,800);"
             "</script></body></html>";
@@ -583,6 +583,7 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
         prefs_.putString("wifi_ssid", userSsid);
         prefs_.putString("wifi_pass", userPass);
         userState = JoinState::OK;
+        statusMsg = "Make sure your phone is back on \"" + userSsid + "\", then scan the QR code on the frame.";
         okAtMs = now;
         display_.showStatusMessage("YAY!", "Wi-Fi", "connected", 0x1DB9);
       } else if (res == -1) {
@@ -609,13 +610,13 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
 
     if (restoreScreenAtMs != 0 && static_cast<int32_t>(now - restoreScreenAtMs) >= 0) {
       restoreScreenAtMs = 0;
-      showingJoinQr = false;
+      showingJoinQr = true;
       lastScreenFlipMs = now;
       display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
     }
 
     if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
-        now - lastScreenFlipMs >= PortalConfig::SETUP_SCREEN_FLIP_MS) {
+        now - lastScreenFlipMs >= (showingJoinQr ? PortalConfig::SETUP_QR_SHOW_MS : PortalConfig::SETUP_PASS_SHOW_MS)) {
       showingJoinQr = !showingJoinQr;
       lastScreenFlipMs = now;
       display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
@@ -733,6 +734,11 @@ String PortalServer::localIpString() const {
   return WiFi.localIP().toString();
 }
 
+// Setup QR target: goes straight to Spotify sign-in, skipping the "Connect Spotify" tap
+String PortalServer::localLoginUrl() const {
+  return "http://" + localIpString() + "/login";
+}
+
 String PortalServer::localSetupUrl() const {
   return "http://" + localIpString() + "/";
 }
@@ -772,7 +778,7 @@ void PortalServer::handleClient() {
     if (spotify_.processPendingAuthExchange(err)) {
       if (onAuthSuccess_) onAuthSuccess_();
     } else {
-      display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+      display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
     }
   }
 }
@@ -854,7 +860,10 @@ void PortalServer::handleRoot() {
                 "Open in Spotify &nearr;</a>";
       }
     } else {
-      html += "<div style='text-align:center;padding:2px 0;color:#9aa2b1;font-size:.88rem;'>Nothing playing</div>";
+      html += "<div style='text-align:center;padding:2px 0;'>"
+              "<div style='font-weight:800;color:#5ef092;'>All set!</div>"
+              "<div style='color:#b8bfcc;font-size:.88rem;margin-top:4px;'>Play something on Spotify and it'll show up on the frame.</div>"
+              "</div>";
     }
     html += "</div>";
   }
@@ -916,7 +925,7 @@ void PortalServer::handleCallback() {
       display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
     }
   } else if (!spotify_.isAuthorized()) {
-    display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+    display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
   }
 
   server_.sendHeader("Cache-Control", "no-store");
@@ -979,7 +988,7 @@ void PortalServer::handleResume() {
 void PortalServer::handleLogout() {
   spotify_.clearAuth();
   display_.clearCoverCache();
-  display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+  display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
 
   server_.sendHeader("Location", "/");
   server_.send(302, "text/plain", "");
