@@ -305,7 +305,11 @@ void DisplayManager::tick() {
   }
 
   if (!sleeping_ && !overlayActive_) {
-    if (animMode_ == AnimMode::WIFI_PULSE && (now - lastAnimFrameMs_ >= 360)) {
+    if (animMode_ == AnimMode::BOOT_WAVE && (now - lastAnimFrameMs_ >= 230)) {
+      lastAnimFrameMs_ = now;
+      animStep_ = (animStep_ + 1) % 10;
+      drawBootPetFrame(animStep_);
+    } else if (animMode_ == AnimMode::WIFI_PULSE && (now - lastAnimFrameMs_ >= 360)) {
       lastAnimFrameMs_ = now;
       animStep_ = (animStep_ + 1) % 4;
       drawWifiArcsFrame(animStep_);
@@ -402,11 +406,163 @@ void DisplayManager::drawMicroCenteredText(const char* text, int16_t y, uint16_t
   }
 }
 
+void DisplayManager::drawBootPetFrame(uint8_t step) {
+  if (!matrix_) return;
+
+  // Map 10-step greeting cycle: sit (0,1) -> wave back-and-forth (2..8) -> sit (9)
+  uint8_t pose = 0;
+  uint8_t s = step % 10;
+  if (s >= 2 && s <= 8) {
+    pose = ((s % 2) == 0) ? 1 : 2;
+  }
+
+  // Phoebe's fluffy white bichon / mini poodle-shih-tzu pup (16x15)
+  static const char* const kDogFrames[3][15] = {
+    { // Pose 0: Sitting & smiling
+      "......WCCCW.....",
+      ".....WCCCCCW....",
+      "....SWWWWWWWS...",
+      "...SSWKWWWKWSS..",
+      "...SSWWCKCWWSS..",
+      "...SS.WWPWW.SS..",
+      "....S..WWW..S...",
+      "......SWWWS.....",
+      ".....WWCCCWW....",
+      ".....WWWWWWW.WW.",
+      ".....WWWWWWWSWW.",
+      ".....WWWWWWWWW..",
+      ".....SWWSWWWS...",
+      ".....WWS..WWS...",
+      ".....WW...WW...."
+    },
+    { // Pose 1: Left paw raised high-in, curly puff tail wags up
+      "......WCCCW.....",
+      ".....WCCCCCW....",
+      "....SWWWWWWWS...",
+      "...SSWKWWWKWSS..",
+      "...SSWWCKCWWSS..",
+      "...SS.WWPWW.SS..",
+      ".CC.S..WWW..S...",
+      ".CW...SWWWS...WW",
+      "..WWWWWCCCWW.WWW",
+      "...WWWWWWWWWSWW.",
+      ".....WWWWWWWW...",
+      ".....WWWWWWWW...",
+      ".....SWWSWWWS...",
+      "......WS..WWS...",
+      "......W...WW...."
+    },
+    { // Pose 2: Left paw swings out-left, curly puff tail wags down
+      "......WCCCW.....",
+      ".....WCCCCCW....",
+      "....SWWWWWWWS...",
+      "...SSWKWWWKWSS..",
+      "...SSWWCKCWWSS..",
+      "...SS.WWPWW.SS..",
+      "....S..WWW..S...",
+      "CC....SWWWS.....",
+      "CWWW.WWCCCWW..WW",
+      "..WWWWWWWWWW.WWW",
+      ".....WWWWWWWSWW.",
+      ".....WWWWWWWW...",
+      ".....SWWSWWWS...",
+      "......WS..WWS...",
+      "......W...WW...."
+    }
+  };
+
+  // Ryan's little orange tabby cat with white mitten paws (16x15)
+  static const char* const kCatFrames[3][15] = {
+    { // Pose 0: Sitting with upright curved tail
+      ".....O.....O....",
+      "....OPO...OPO...",
+      "....OOOTOTOOO...",
+      "....OOKOTOKOO...",
+      "...TOOWWPWWOOT..",
+      "....TOOWWWOOT...",
+      "......TOOOT...W.",
+      ".....OOWWWOO..O.",
+      ".....OOWWWOO..O.",
+      ".....TOOOOOT..O.",
+      ".....OOOOOOO.OO.",
+      ".....TOOOOOTOO..",
+      ".....OOTOOOT....",
+      ".....WW...WW....",
+      ".....WW...WW...."
+    },
+    { // Pose 1: White-mitten paw raised high-in, tail curls in
+      ".....O.....O....",
+      "....OPO...OPO...",
+      "....OOOTOTOOO...",
+      "....OOKOTOKOO...",
+      "...TOOWWPWWOOT..",
+      "....TOOWWWOOT...",
+      ".WW...TOOOT..W..",
+      ".WO..OOWWWOO.O..",
+      "..OOOOOWWWOO.O..",
+      "...OOTOOOOOT.O..",
+      ".....OOOOOOOOO..",
+      ".....TOOOOOTO...",
+      "......OTOOOT....",
+      "......W...WW....",
+      "......W...WW...."
+    },
+    { // Pose 2: White-mitten paw swings out-left, tail flicks right
+      ".....O.....O....",
+      "....OPO...OPO...",
+      "....OOOTOTOOO...",
+      "....OOKOTOKOO...",
+      "...TOOWWPWWOOT..",
+      "....TOOWWWOOT...",
+      "......TOOOT....W",
+      "WW...OOWWWOO...O",
+      "WOOO.OOWWWOO...O",
+      "..OOOTOOOOOT..OO",
+      ".....OOOOOOO.OO.",
+      ".....TOOOOOTOO..",
+      "......OTOOOT....",
+      "......W...WW....",
+      "......W...WW...."
+    }
+  };
+
+  const uint16_t colC = matrix_->color565(255, 252, 245); // Snow fluff highlight
+  const uint16_t colW = matrix_->color565(222, 218, 210); // Warm white fluff / mitten
+  const uint16_t colS = matrix_->color565(150, 142, 138); // Curly floppy ear & fluff contour
+  const uint16_t colO = matrix_->color565(245, 132, 32);  // Bright ginger cat orange
+  const uint16_t colT = matrix_->color565(180, 72, 16);   // Deep marmalade tabby stripe
+  const uint16_t colP = matrix_->color565(250, 105, 140); // Rosy pink tongue / nose / inner ear
+  const uint16_t colK = matrix_->color565(14, 15, 22);    // Dark button eyes & puppy nose
+
+  const bool isCat = (DisplayConfig::GIFT_PROFILE == DisplayConfig::GiftProfile::RYAN_CAT);
+  const char* const* rows = isCat ? kCatFrames[pose] : kDogFrames[pose];
+
+  const int16_t ox = 44;
+  const int16_t oy = 44;
+
+  for (int r = 0; r < 15; ++r) {
+    const char* line = rows[r];
+    for (int c = 0; c < 16 && line[c] != '\0'; ++c) {
+      uint16_t pix = 0;
+      switch (line[c]) {
+        case 'C': pix = colC; break;
+        case 'W': pix = colW; break;
+        case 'S': pix = colS; break;
+        case 'O': pix = colO; break;
+        case 'T': pix = colT; break;
+        case 'P': pix = colP; break;
+        case 'K': pix = colK; break;
+        default:  pix = 0;    break;
+      }
+      matrix_->drawPixel(ox + c, oy + r, pix);
+    }
+  }
+}
+
 void DisplayManager::showBootSplash() {
   lock();
   if (!matrix_) { unlock(); return; }
   sleeping_ = false;
-  animMode_ = AnimMode::NONE;
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
 
@@ -421,10 +577,15 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(0, 63, mint);
   matrix_->drawPixel(63, 63, mint);
 
-  // Centered 3-line personalized typography (16px top & bottom margin inside frame)
-  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 18, blush);
-  drawCenteredText("SPOTIFY", 28, mint);
-  drawCenteredText("FRAME", 39, cream);
+  // Personalized 3-line title with bottom-right waving pet companion
+  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 12, blush);
+  drawCenteredText("SPOTIFY", 21, mint);
+  drawCenteredText("FRAME", 31, cream);
+
+  animMode_ = AnimMode::BOOT_WAVE;
+  animStep_ = 0;
+  lastAnimFrameMs_ = millis();
+  drawBootPetFrame(0);
   unlock();
 }
 

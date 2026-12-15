@@ -35,8 +35,14 @@ namespace DisplayConfig {
   constexpr uint16_t PANEL_HEIGHT = 64;
   constexpr uint16_t PANEL_CHAIN  = 1;
 
-  // Personalized boot splash owner line (change before flashing Board #2!)
-  constexpr const char* OWNER_LABEL = "PHOEBE'S";
+  enum class GiftProfile : uint8_t {
+    PHOEBE_DOG = 0, // "PHOEBE'S" + waving white bichon / mini poodle-shih-tzu pup
+    RYAN_CAT   = 1  // "RYAN'S"   + waving orange tabby cat
+  };
+
+  // Select recipient profile before flashing (PHOEBE_DOG for Board #1, RYAN_CAT for Board #2)
+  constexpr GiftProfile GIFT_PROFILE = GiftProfile::PHOEBE_DOG;
+  constexpr const char* OWNER_LABEL  = (GIFT_PROFILE == GiftProfile::RYAN_CAT) ? "RYAN'S" : "PHOEBE'S";
 
   constexpr uint8_t DEFAULT_BRIGHTNESS = 110; // 0..255
   constexpr uint8_t MIN_BRIGHTNESS     = 20;

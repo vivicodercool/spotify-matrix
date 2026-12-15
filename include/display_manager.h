@@ -33,6 +33,7 @@ public:
 private:
   enum class AnimMode {
     NONE,
+    BOOT_WAVE,
     WIFI_PULSE,
     WAITING_VINYL
   };
@@ -66,6 +67,7 @@ private:
   void drawMusicNoteSprite(int16_t x, int16_t y, uint16_t color);
   void drawHeartSprite(int16_t x, int16_t y, uint16_t color);
   void drawSunSprite(int16_t cx, int16_t cy, uint16_t color);
+  void drawBootPetFrame(uint8_t step);
   void drawWifiArcsFrame(uint8_t step);
   void drawWaitingVinylFrame(uint8_t step);
 };

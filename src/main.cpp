@@ -143,8 +143,10 @@ void setup() {
     }
   }
 
+  checkFactoryResetOnBoot();
+
   g_display.showBootSplash();
-  delay(1800);
+  delay(2350);
 
   // Hold UP + DOWN on boot for 5s to wipe Wi-Fi & Spotify credentials
   checkFactoryResetOnBoot();
