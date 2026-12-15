@@ -45,6 +45,28 @@ namespace {
     }
   }
 
+  // The boot splash stays up until Up or Down is pressed. Holding both falls through to the
+  // factory-reset check, which needs them still held.
+  void waitForButtonOnSplash() {
+    Serial.println("[Boot] Splash: waiting for Up or Down");
+    while (true) {
+      bool up   = digitalRead(MatrixPins::BTN_UP) == LOW;
+      bool down = digitalRead(MatrixPins::BTN_DOWN) == LOW;
+      if (up || down) {
+        // Give the other finger a moment in case this is the two-button factory reset
+        uint32_t start = millis();
+        while (millis() - start < 300) {
+          if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) return;
+          delay(10);
+        }
+        // Single press: wait for release so it isn't read as a brightness change later
+        while (digitalRead(MatrixPins::BTN_UP) == LOW || digitalRead(MatrixPins::BTN_DOWN) == LOW) delay(10);
+        return;
+      }
+      delay(20);
+    }
+  }
+
   void enterQrSetupView() {
     g_showingQrScreen = true;
     g_waitingForFirstSong = false;
@@ -74,12 +96,33 @@ namespace {
     }
   }
 
+  // Any button wakes a sleeping display; that press does nothing else
+  void wakeFromSleep() {
+    Serial.println("[Display] Button pressed; waking");
+    g_spotify.noteUserActivity();
+    if (g_display.hasCover()) {
+      g_display.redrawCachedCover();
+    } else {
+      g_display.showWaitingForMusicScreen();
+    }
+    g_spotify.forceImmediatePoll();
+  }
+
   void handleButtons() {
     if (millis() - g_lastBtnCheckMs < 35) return;
     g_lastBtnCheckMs = millis();
 
     bool upPressed   = (digitalRead(MatrixPins::BTN_UP) == LOW);
     bool downPressed = (digitalRead(MatrixPins::BTN_DOWN) == LOW);
+
+    if (g_display.isSleeping() &&
+        ((upPressed && !g_prevUpPressed) || (downPressed && !g_prevDownPressed))) {
+      wakeFromSleep();
+      g_downHoldTriggered = true; // swallow this press's release/long-hold
+      g_prevUpPressed   = upPressed;
+      g_prevDownPressed = downPressed;
+      return;
+    }
 
     // Rising edge on UP press
     if (upPressed && !g_prevUpPressed) {
@@ -160,7 +203,18 @@ void setup() {
   checkFactoryResetOnBoot();
 
   g_display.showBootSplash();
-  delay(2350);
+  // Wait for a button on every start except the frame's own restarts (Wi-Fi retry after a power
+  // cut, crash recovery): waiting there would leave it stuck on the splash. Plugging in can report
+  // as power-on, brown-out or USB reset depending on the supply, so don't rely on POWERON alone.
+  const esp_reset_reason_t why = esp_reset_reason();
+  Serial.printf("[Boot] Reset reason %d\n", static_cast<int>(why));
+  const bool selfRestart = why == ESP_RST_SW || why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
+                           why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  if (!selfRestart) {
+    waitForButtonOnSplash();
+  } else {
+    delay(2350);
+  }
 
   // Hold UP + DOWN on boot for 5s to wipe Wi-Fi & Spotify credentials
   checkFactoryResetOnBoot();
@@ -287,9 +341,19 @@ void loop() {
         break;
 
       case PollResult::IDLE_PAUSED:
-        // Whenever music is paused or idle, keep the vinyl record always spinning & heart always jumping!
-        g_waitingForFirstSong = true;
-        g_display.showWaitingForMusicScreen();
+        // Paused: keep the last album cover up (or the record spinner if nothing has played yet),
+        // then sleep the panel after SLEEP_AFTER_IDLE_MS. A new song or a button press wakes it.
+        if (g_display.isSleeping() || g_tempQrActive || g_showingQrScreen) break;
+        if (g_spotify.idleForMs() >= PollConfig::SLEEP_AFTER_IDLE_MS) {
+          Serial.println("[Display] Paused/idle 3 min; sleeping");
+          g_display.sleepDisplay();
+        } else if (g_display.hasCover()) {
+          g_waitingForFirstSong = false;
+          if (g_display.isShowingWaitingScreen()) g_display.redrawCachedCover();
+        } else {
+          g_waitingForFirstSong = true;
+          g_display.showWaitingForMusicScreen();
+        }
         break;
 
       case PollResult::NEEDS_AUTH:

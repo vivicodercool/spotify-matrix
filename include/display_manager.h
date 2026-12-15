@@ -18,7 +18,7 @@ public:
 
   void showBootSplash();
   // showJoinQr=false: password text; true: scan-to-join Wi-Fi QR code
-  void showWifiSetupScreen(const char* apSsid, bool showJoinQr);
+  void showWifiSetupScreen(const char* apSsid);
   void showQrSetupScreen(const String& setupUrl, const String& ipText, bool showTextFallback = false);
   void showWaitingForMusicScreen();
   bool isShowingWaitingScreen() const { return animMode_ == AnimMode::WAITING_VINYL; }
@@ -30,6 +30,7 @@ public:
 
   void sleepDisplay();
   bool isSleeping() const { return sleeping_; }
+  bool hasCover() const { return hasCover_; }
 
 private:
   enum class AnimMode {

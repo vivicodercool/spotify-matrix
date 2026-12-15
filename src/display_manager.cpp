@@ -577,10 +577,15 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(0, 63, mint);
   matrix_->drawPixel(63, 63, mint);
 
-  // Personalized 3-line title with bottom-right waving pet companion
-  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 12, blush);
-  drawCenteredText("SPOTIFY", 21, mint);
-  drawCenteredText("FRAME", 31, cream);
+  // Personal greeting with bottom-right waving pet companion
+  // "Hi," centered as one word; the comma is drawn 2 px lower and 1 px left so it sits below the baseline
+  const int16_t hiX = (64 - (3 * 6 - 1)) / 2;
+  matrix_->setTextColor(blush);
+  matrix_->setCursor(hiX, 13);
+  matrix_->print("Hi");
+  matrix_->setCursor(hiX + 11, 15);
+  matrix_->print(",");
+  drawCenteredText(DisplayConfig::GREETING_NAME, 25, mint);
 
   animMode_ = AnimMode::BOOT_WAVE;
   animStep_ = 0;
@@ -617,41 +622,22 @@ void DisplayManager::drawWifiArcsFrame(uint8_t step) {
   matrix_->drawPixel(42, 8, c3);
 }
 
-void DisplayManager::showWifiSetupScreen(const char* apSsid, bool showJoinQr) {
+// Light squares of the setup QR codes. Kept dim: a full-panel QR in bright white draws enough
+// current to starve the Wi-Fi radio (70% packet loss at default brightness on USB power).
+// Phone cameras still read dim gray against black.
+static constexpr uint8_t kQrLight = 60;
+
+void DisplayManager::showWifiSetupScreen(const char* apSsid) {
   lock();
   if (!matrix_) { unlock(); return; }
   sleeping_ = false;
+  animMode_ = AnimMode::NONE;
   matrix_->setBrightness8(brightness_);
-  matrix_->fillScreen(0);
-
-  if (showJoinQr) {
-    // Standard Wi-Fi QR for an open network: phone cameras offer "Join SpotifyMatrix-Setup".
-    // 28 characters, so it fits the same small QR (version 2) as the Spotify setup code.
-    animMode_ = AnimMode::NONE;
-    String payload = String("WIFI:S:") + apSsid + ";;";
-    drawFramedQr(payload.c_str(), matrix_->color565(40, 120, 235),  // blue rim
-                 matrix_->color565(20, 58, 118), matrix_->color565(8, 16, 34));
-    unlock();
-    return;
-  }
-
-  uint16_t border = matrix_->color565(22, 70, 40);
-  uint16_t mint   = matrix_->color565(30, 215, 96);
-  uint16_t muted  = matrix_->color565(130, 140, 150);
-
-  matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
-
-  animMode_ = AnimMode::WIFI_PULSE;
-  animStep_ = 1;
-  lastAnimFrameMs_ = millis();
-  drawWifiArcsFrame(animStep_);
-
-  drawCenteredText("Join WiFi", 21, muted);
-  drawCenteredText("Spotify", 32, mint);
-  drawCenteredText("Matrix", 42, mint);
-  matrix_->setCursor(0, 53);
-  matrix_->setTextColor(muted);
-  matrix_->print("192.168.4.1");
+  // Standard Wi-Fi QR for an open network: phone cameras offer "Join SpotifyMatrix-Setup".
+  // 28 characters, so it fits the same small QR (version 2) as the Spotify setup code.
+  String payload = String("WIFI:S:") + apSsid + ";;";
+  drawFramedQr(payload.c_str(), matrix_->color565(40, 120, 235),  // blue rim
+               matrix_->color565(20, 58, 118), matrix_->color565(8, 16, 34));
   unlock();
 }
 
@@ -665,7 +651,7 @@ void DisplayManager::drawFramedQr(const char* payload, uint16_t rim, uint16_t in
   matrix_->fillScreen(bg);
   matrix_->drawRoundRect(0, 0, 64, 64, 7, rim);
   matrix_->drawRoundRect(1, 1, 62, 62, 6, innerRim);
-  matrix_->fillRoundRect(3, 3, 58, 58, 4, matrix_->color565(155, 155, 155));
+  matrix_->fillRoundRect(3, 3, 58, 58, 4, matrix_->color565(kQrLight, kQrLight, kQrLight));
 
   const int scale = 2;
   const int offset = (64 - (qrcode.size * scale)) / 2;
@@ -723,7 +709,7 @@ void DisplayManager::showQrSetupScreen(const String& setupUrl, const String& ipT
   QRCode qrcode;
   uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
   qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, setupUrl.c_str());
-  matrix_->fillScreen(matrix_->color565(155, 155, 155));
+  matrix_->fillScreen(matrix_->color565(kQrLight, kQrLight, kQrLight));
   const int scale = 2;
   const int offset = (64 - (qrcode.size * scale)) / 2;
   for (uint8_t y = 0; y < qrcode.size; ++y) {
@@ -740,7 +726,8 @@ void DisplayManager::drawWaitingVinylFrame(uint8_t step) {
   if (!matrix_) return;
 
   // Soft warm slightly-white background (borderless edge-to-edge canvas!)
-  const uint16_t softWhiteBg = matrix_->color565(115, 112, 106);
+  // Kept dim: a bright full-panel background starves the Wi-Fi radio (67% packet loss at 92,90,85)
+  const uint16_t softWhiteBg = matrix_->color565(58, 56, 53);
   const uint16_t discDark    = matrix_->color565(16, 18, 26);
   const uint16_t discRim     = matrix_->color565(42, 46, 62);
   const uint16_t grooveCol   = matrix_->color565(34, 38, 52);
@@ -948,7 +935,7 @@ void DisplayManager::sleepDisplay() {
   if (!matrix_ || sleeping_) { unlock(); return; }
   sleeping_ = true;
   animMode_ = AnimMode::NONE;
-  clearCoverCache();
+  // Cover cache kept so a button press or resumed song can redraw it instantly
   matrix_->fillScreen(0);
   matrix_->setBrightness8(0);
   unlock();
