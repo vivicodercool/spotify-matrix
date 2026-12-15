@@ -45,9 +45,9 @@ namespace DisplayConfig {
 // Adaptive Polling & Sleep Settings (Personal Tier Quota-Friendly)
 // ============================================================================
 namespace PollConfig {
-  constexpr uint32_t POLL_NEAR_TRACK_END_MS = 1200;   // Final 7s of a song -> near-instant transition
-  constexpr uint32_t POLL_ACTIVE_PLAYING_MS = 2000;   // Active listening -> ~1-2s manual skip latency
-  constexpr uint32_t POLL_PAUSED_RECENT_MS  = 2500;   // Waiting/recently paused -> quick wake when Play pressed
+  constexpr uint32_t POLL_NEAR_TRACK_END_MS = 800;    // Final 7s of a song -> sub-second transition
+  constexpr uint32_t POLL_ACTIVE_PLAYING_MS = 1000;   // Active listening -> ~1s manual skip latency
+  constexpr uint32_t POLL_PAUSED_RECENT_MS  = 1800;   // Waiting/recently paused -> quick wake when Play pressed
   constexpr uint32_t POLL_SLEEP_LIGHT_MS    = 10000;  // Asleep 3-30 min
   constexpr uint32_t POLL_IDLE_SLEEP_MS     = 25000;  // Deep idle >30 min (protects 24h Personal quota overnight)
   constexpr uint32_t SLEEP_AFTER_IDLE_MS    = 180000; // Blank LEDs after 3 minutes paused/idle

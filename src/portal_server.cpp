@@ -148,6 +148,7 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   delay(500);
 
   WiFi.mode(WIFI_STA);
+  WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
   WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL); // Picks strongest node on mesh Wi-Fi (Eero/Nest/Orbi)

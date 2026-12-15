@@ -165,15 +165,26 @@ void loop() {
   }
 
   if (g_spotify.isDueForPoll() && WiFi.status() == WL_CONNECTED) {
+    uint32_t t0 = millis();
     PollResult res = g_spotify.pollCurrentlyPlaying();
+    uint32_t tPoll = millis() - t0;
 
     switch (res) {
       case PollResult::NEW_COVER_READY: {
         uint8_t* imgBuf = nullptr;
         size_t imgLen = 0;
         const String& coverUrl = g_spotify.nowPlaying().imageUrl64;
+        uint32_t tDl0 = millis();
         if (g_spotify.downloadImage(coverUrl, &imgBuf, &imgLen)) {
+          uint32_t tDl = millis() - tDl0;
+          uint32_t tDec0 = millis();
           if (g_display.renderJpegCover(imgBuf, imgLen)) {
+            uint32_t tDec = millis() - tDec0;
+            Serial.printf("[Perf] Track switch: poll=%lums, dl=%lums (%u B), decode=%lums\n",
+                          static_cast<unsigned long>(tPoll),
+                          static_cast<unsigned long>(tDl),
+                          static_cast<unsigned>(imgLen),
+                          static_cast<unsigned long>(tDec));
             g_spotify.markCoverDisplayed(coverUrl);
             g_waitingForFirstSong = false;
           }

@@ -9,6 +9,38 @@
 namespace {
   constexpr const char* kCurrentlyPlayingUrl =
     "https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode";
+
+  // Binary-safe PSRAM Stream adapter for HTTPClient::writeToStream() (handles both Content-Length & chunked!)
+  class RamBufferStream : public Stream {
+  public:
+    RamBufferStream(uint8_t* buf, size_t capacity) : buf_(buf), cap_(capacity) {}
+
+    size_t write(uint8_t b) override {
+      if (len_ >= cap_) return 0;
+      buf_[len_++] = b;
+      return 1;
+    }
+
+    size_t write(const uint8_t* data, size_t size) override {
+      if (!data || len_ >= cap_) return 0;
+      size_t toCopy = (size <= (cap_ - len_)) ? size : (cap_ - len_);
+      memcpy(buf_ + len_, data, toCopy);
+      len_ += toCopy;
+      return toCopy;
+    }
+
+    int available() override { return 0; }
+    int read() override { return -1; }
+    int peek() override { return -1; }
+    void flush() override {}
+
+    size_t length() const { return len_; }
+
+  private:
+    uint8_t* buf_;
+    size_t cap_;
+    size_t len_ = 0;
+  };
 }
 
 void SpotifyClient::begin(Preferences* prefs) {
@@ -601,7 +633,7 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
     return false;
   }
 
-  size_t allocSize = (contentLen > 0) ? static_cast<size_t>(contentLen) : 32768;
+  size_t allocSize = (contentLen > 0) ? static_cast<size_t>(contentLen) : 65536;
   uint8_t* buf = static_cast<uint8_t*>(psramFound() ? ps_malloc(allocSize) : malloc(allocSize));
   if (!buf) {
     buf = static_cast<uint8_t*>(malloc(allocSize));
@@ -611,35 +643,16 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
     return false;
   }
 
-  WiFiClient* stream = cdnHttp_.getStreamPtr();
-  size_t totalRead = 0;
-  uint32_t startMs = millis();
-
-  while (cdnHttp_.connected() && (contentLen <= 0 || totalRead < static_cast<size_t>(contentLen))) {
-    size_t avail = stream->available();
-    if (avail > 0) {
-      size_t space = allocSize - totalRead;
-      if (space == 0) break;
-      size_t toRead = (avail < space) ? avail : space;
-      int r = stream->readBytes(buf + totalRead, toRead);
-      if (r > 0) {
-        totalRead += static_cast<size_t>(r);
-      }
-    } else {
-      if (contentLen <= 0 && totalRead > 0 && !stream->connected()) break;
-      if (millis() - startMs > 5000) break;
-      delay(2);
-    }
-  }
-
+  RamBufferStream ramStream(buf, allocSize);
+  int written = cdnHttp_.writeToStream(&ramStream);
   cdnHttp_.end(); // With setReuse(true), keeps TLS socket open to i.scdn.co!
 
-  if (totalRead < 64) {
+  if (written < 64 || ramStream.length() < 64) {
     free(buf);
     return false;
   }
 
   *outBuf = buf;
-  *outLen = totalRead;
+  *outLen = ramStream.length();
   return true;
 }
