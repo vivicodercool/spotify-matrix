@@ -18,19 +18,52 @@ namespace {
   constexpr uint32_t kSavedRetryIntervalMs  = 45000; // Retry saved Wi-Fi this often while the portal is idle
   constexpr uint32_t kOopsDisplayMs         = 3000;
 
-  const char* disconnectReasonToText(uint8_t reason) {
+  enum class FailKind : uint8_t { PASSWORD, NOT_FOUND, WEAK_SIGNAL, REJECTED, OTHER };
+
+  // ESP-IDF 4.4 wifi_err_reason_t. Auto-reconnect is off during setup, so the reason seen is
+  // the one from our own attempt rather than a later automatic retry.
+  FailKind classifyDisconnect(uint8_t reason) {
     switch (reason) {
-      case 2:
-      case 15:
-      case 202:
-      case 204:
-        return "Incorrect Wi-Fi password (handshake failed).";
-      case 201:
-        return "Network not found on 2.4 GHz (check if it is 5 GHz-only).";
-      case 203:
-        return "Router rejected association (check MAC filter or Enterprise auth).";
+      case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:  // 15: router never accepted the key
+      case WIFI_REASON_HANDSHAKE_TIMEOUT:       // 204
+      case WIFI_REASON_AUTH_FAIL:               // 202: also how WPA3 (SAE) reports a wrong password
+        return FailKind::PASSWORD;
+      case WIFI_REASON_NO_AP_FOUND:             // 201
+        return FailKind::NOT_FOUND;
+      case WIFI_REASON_AUTH_EXPIRE:             // 2: router stopped answering mid sign-in
+      case WIFI_REASON_BEACON_TIMEOUT:          // 200
+        return FailKind::WEAK_SIGNAL;
+      case WIFI_REASON_ASSOC_FAIL:              // 203
+      case WIFI_REASON_NOT_AUTHED:              // 6
+      case WIFI_REASON_NOT_ASSOCED:             // 7
+        return FailKind::REJECTED;
       default:
-        return "Connection timed out (check password and 2.4 GHz band).";
+        return FailKind::OTHER;
+    }
+  }
+
+  const char* disconnectReasonToText(uint8_t reason) {
+    switch (classifyDisconnect(reason)) {
+      case FailKind::PASSWORD:
+        return "The Wi-Fi password looks wrong. Check it and try again (it's case-sensitive).";
+      case FailKind::NOT_FOUND:
+        return "Network not found on 2.4 GHz. Check the name, or whether your router only broadcasts 5 GHz.";
+      case FailKind::WEAK_SIGNAL:
+        return "The router stopped responding. Try moving the frame closer to it.";
+      case FailKind::REJECTED:
+        return "The router refused the connection. It may block new devices or need a work/school login.";
+      default:
+        return "Couldn't connect in time. Check the password and that the network is 2.4 GHz.";
+    }
+  }
+
+  const char* disconnectReasonShort(uint8_t reason) {
+    switch (classifyDisconnect(reason)) {
+      case FailKind::PASSWORD:    return "Check pass";
+      case FailKind::NOT_FOUND:   return "5GHz only?";
+      case FailKind::WEAK_SIGNAL: return "Too far?";
+      case FailKind::REJECTED:    return "Blocked";
+      default:                    return "No luck";
     }
   }
 
@@ -59,8 +92,9 @@ namespace {
     if (n > 0) {
       for (int i = 0; i < n; ++i) {
         String s = WiFi.SSID(i);
-        s.trim();
-        if (s.isEmpty()) continue;
+        String visible = s;
+        visible.trim();
+        if (visible.isEmpty()) continue; // hidden network; can still be typed in by hand
         int32_t r = WiFi.RSSI(i);
         bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
 
@@ -410,8 +444,8 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
     String prefill = (userState == JoinState::FAILED) ? htmlEscape(userSsid) : String();
 
     page += "<form method='POST' action='http://192.168.4.1/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Connecting...';b.style.opacity='.75';\">"
-            "<input id='ssid' name='ssid' type='text' placeholder='Wi-Fi network name (2.4 GHz)' required autocapitalize='none' autocorrect='off' style='margin-bottom:10px;' value=\"" + prefill + "\"/>"
-            "<input id='pass' name='pass' type='password' placeholder='Password' autocapitalize='none' autocorrect='off'/>"
+            "<input id='ssid' name='ssid' type='text' placeholder='Wi-Fi network name (2.4 GHz)' required maxlength='32' autocapitalize='none' autocorrect='off' style='margin-bottom:10px;' value=\"" + prefill + "\"/>"
+            "<input id='pass' name='pass' type='password' placeholder='Password (leave blank if none)' maxlength='63' pattern='.{8,63}' title='Wi-Fi passwords are 8 to 63 characters' autocapitalize='none' autocorrect='off'/>"
             "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
             "<button id='sbtn' class='btn' type='submit'>Connect</button>"
             "</form>"
@@ -451,7 +485,12 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   apServer.on("/save", HTTP_POST, [&]() {
     String ssid = apServer.arg("ssid");
     String pass = apServer.arg("pass");
-    ssid.trim();
+    // Trim stray spaces from a typed name, unless the exact name (spaces and all) is a nearby network
+    bool exactMatch = false;
+    for (const auto& net : networks) {
+      if (net.ssid == ssid) { exactMatch = true; break; }
+    }
+    if (!exactMatch) ssid.trim();
 
     if (ssid.isEmpty() || userState == JoinState::OK) {
       apServer.sendHeader("Location", "http://192.168.4.1/");
@@ -556,8 +595,7 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
           userState = JoinState::FAILED;
           statusMsg = disconnectReasonToText(reason);
           errorBanner = "Couldn't join \"" + userSsid + "\": " + statusMsg;
-          const char* shortReason = (reason == WIFI_REASON_NO_AP_FOUND) ? "5GHz only?" : "Check pass";
-          display_.showStatusMessage("OOPS!", shortReason, "Try again", 0xF800);
+          display_.showStatusMessage("OOPS!", disconnectReasonShort(reason), "Try again", 0xF800);
           restoreScreenAtMs = now + kOopsDisplayMs;
           if (restoreScreenAtMs == 0) restoreScreenAtMs = 1; // 0 means "nothing pending"
 
