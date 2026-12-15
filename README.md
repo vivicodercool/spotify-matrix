@@ -4,7 +4,7 @@ Custom ESP32-S3 firmware for driving a **64x64 HUB75 RGB LED matrix** with an **
 
 ## Features
 - **Zero Backend / No Client Secret:** Uses OAuth 2.0 **Authorization Code with PKCE (`S256`)** directly on the ESP32-S3.
-- **Gift-Ready Captive Wi-Fi Portal:** Starts a password-protected `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home. The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code. The hotspot stays up while the frame tests your home Wi-Fi password, so a typo shows an error right on your phone.
+- **Gift-Ready Captive Wi-Fi Portal:** Starts an open `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home. The matrix alternates between a scan-to-join Wi-Fi QR code and the hotspot name and address. (The hotspot has no password so its QR matches the Spotify one; the home Wi-Fi password crosses it unencrypted during setup.) The hotspot stays up while the frame tests your home Wi-Fi password, so a typo shows an error right on your phone.
 - **Self-Healing Wi-Fi:** If the saved network isn't reachable (e.g. the router is still booting after a power cut), the frame keeps retrying it. After 5 minutes offline it reopens the setup hotspot so a changed router password can be fixed without a factory reset.
 - **Local Page Protection:** Settings changes on `http://<matrix-ip>/` are only accepted from that page itself, so other websites can't reset the frame's Wi-Fi.
 - **On-Matrix Scannable QR Code:** Displays a glare-tuned 29x29 QR code on the 64x64 LEDs so each recipient links their own Spotify account from their phone in seconds.
@@ -56,12 +56,12 @@ pio run --target upload
 
 **You'll need:** your phone, your home Wi-Fi password (2.4 GHz network), and the email you sign in to Spotify with. Takes about 3 minutes.
 
-1. **Plug in** the frame. After a few seconds it shows a **QR code**, then the Wi-Fi password, taking turns.
-2. **Connect it to Wi-Fi.** Scan the QR code with your phone camera and tap **Join** (or join the **`SpotifyMatrix-Setup`** Wi-Fi in Settings using the password on the screen). A setup page opens: pick your home Wi-Fi and enter its password.
+1. **Plug in** the frame. After a few seconds it shows a **blue QR code**.
+2. **Connect it to Wi-Fi.** Scan the QR code with your phone camera and tap **Join** (or join the **`SpotifyMatrix-Setup`** Wi-Fi in Settings; it has no password). A setup page opens: pick your home Wi-Fi and enter its password.
    - No page? On Android, tap the **"Sign in to Wi-Fi network"** notification. Otherwise, open a browser and go to `http://192.168.4.1`.
    - Wrong password? The page tells you right away, so you can just try again.
 3. **Get your phone back on your home Wi-Fi.** When the page says *Connected!*, check your phone has rejoined your normal Wi-Fi (not mobile data or a guest network).
-4. **Link Spotify.** A new QR code appears on the frame. Scan it and sign in to Spotify **with the email you gave me**.
+4. **Link Spotify.** A new **green** QR code appears on the frame. Scan it and sign in to Spotify **with the email you gave me**.
 5. **Play a song** on Spotify. The album cover shows up on the frame in a second or two.
 
 **Good to know**

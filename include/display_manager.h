@@ -18,7 +18,7 @@ public:
 
   void showBootSplash();
   // showJoinQr=false: password text; true: scan-to-join Wi-Fi QR code
-  void showWifiSetupScreen(const char* apSsid, const char* apPass, bool showJoinQr);
+  void showWifiSetupScreen(const char* apSsid, bool showJoinQr);
   void showQrSetupScreen(const String& setupUrl, const String& ipText, bool showTextFallback = false);
   void showWaitingForMusicScreen();
   bool isShowingWaitingScreen() const { return animMode_ == AnimMode::WAITING_VINYL; }
@@ -71,4 +71,5 @@ private:
   void drawBootPetFrame(uint8_t step);
   void drawWifiArcsFrame(uint8_t step);
   void drawWaitingVinylFrame(uint8_t step);
+  void drawFramedQr(const char* payload, uint16_t rim, uint16_t innerRim, uint16_t bg);
 };

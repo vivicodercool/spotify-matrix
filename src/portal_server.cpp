@@ -417,11 +417,12 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   delay(100);
   configureStaRadio();
   WiFi.setAutoReconnect(false);
-  // WPA2 so the home Wi-Fi password isn't sent in the clear. Generated after the radio is on,
-  // so esp_random() draws from the hardware RNG.
-  const String apPass = setupHotspotPassword();
+  // Open hotspot (no password) so the join QR is small enough to match the Spotify QR's framed
+  // look. Trade-off chosen by the builder: the home Wi-Fi password typed during setup crosses
+  // this open link unencrypted. Clear any hotspot password left by older firmware.
+  if (prefs_.isKey("ap_pass")) prefs_.remove("ap_pass");
   WiFi.softAPConfig(apIp, apIp, subnet);
-  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID, apPass.c_str());
+  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID);
   delay(150);
   offerHotspotAsDns(apIp);
   Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
@@ -433,10 +434,10 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   CaptiveDns dns;
   if (!dns.begin(apIp)) Serial.println("[Portal] DNS responder failed to bind port 53");
 
-  // The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code
+  // The matrix alternates between a scan-to-join Wi-Fi QR code and the hotspot name + address
   bool showingJoinQr = true;
   uint32_t lastScreenFlipMs = millis();
-  display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+  display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
 
   WebServer apServer(80);
 
@@ -751,14 +752,14 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
       restoreScreenAtMs = 0;
       showingJoinQr = true;
       lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
     }
 
     if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
         now - lastScreenFlipMs >= (showingJoinQr ? PortalConfig::SETUP_QR_SHOW_MS : PortalConfig::SETUP_PASS_SHOW_MS)) {
       showingJoinQr = !showingJoinQr;
       lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
     }
 
     // Saved network exists but wasn't reachable at boot (often the router is still starting
@@ -786,20 +787,6 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   }
   Serial.printf("[Portal] Leaving setup (%s)\n", savedJoined ? "saved network came back" : "new network");
   return true;
-}
-
-String PortalServer::setupHotspotPassword() {
-  String pass = prefs_.getString("ap_pass", "");
-  if (pass.length() == 8) return pass;
-
-  // No 0/O, 1/l/I so it is easy to read off the LEDs and type on a phone
-  static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
-  pass = "";
-  for (int i = 0; i < 8; ++i) {
-    pass += kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
-  }
-  prefs_.putString("ap_pass", pass); // Kept across "Change Wi-Fi"; a factory reset makes a new one
-  return pass;
 }
 
 bool PortalServer::recoverLostWifi() {
