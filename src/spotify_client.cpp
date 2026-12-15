@@ -245,9 +245,13 @@ bool SpotifyClient::exchangeAuthCode(const String& code, const String& state, bo
   body += "&redirect_uri=" + urlEncode(String(SPOTIFY_REDIRECT_URI));
   body += "&code_verifier=" + urlEncode(pkceVerifier_);
 
+  Serial.printf("[Diag +%lums] refreshAccessToken: POST /api/token...\n", millis());
+  uint32_t tRef0 = millis();
   int status = http.POST(body);
   String payload = http.getString();
   http.end();
+  Serial.printf("[Diag +%lums] refreshAccessToken: status=%d (%lums)\n",
+                millis(), status, millis() - tRef0);
 
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, payload);
@@ -306,27 +310,42 @@ bool SpotifyClient::refreshAccessToken() {
   // Free persistent API TLS buffers first so only one ~40KB mbedTLS context exists in internal SRAM
   resetApiConnection();
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(6);
-  client.setHandshakeTimeout(6);
-
-  HTTPClient http;
-  http.setConnectTimeout(5000);
-  http.setTimeout(6000);
-  if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
-    lastError_ = "Token refresh connection failed.";
-    return false;
-  }
-
-  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   String body = "grant_type=refresh_token";
   body += "&refresh_token=" + urlEncode(refreshToken_);
   body += "&client_id=" + urlEncode(getClientId());
 
-  int status = http.POST(body);
-  String payload = http.getString();
-  http.end();
+  int status = -1;
+  String payload;
+
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(5);
+    client.setHandshakeTimeout(5);
+
+    HTTPClient http;
+    http.setReuse(false);
+    http.setConnectTimeout(3000);
+    http.setTimeout(5000);
+    if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
+      lastError_ = "Token refresh connection failed.";
+      return false;
+    }
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+
+    Serial.printf("[Diag +%lums] refreshAccessToken: POST /api/token (try %d)...\n", millis(), attempt + 1);
+    uint32_t tRef0 = millis();
+    status = http.POST(body);
+    if (status > 0) {
+      payload = http.getString();
+    }
+    http.end();
+    client.stop();
+    Serial.printf("[Diag +%lums] refreshAccessToken: status=%d (%lums)\n",
+                  millis(), status, millis() - tRef0);
+    if (status > 0) break;
+    delay(150);
+  }
 
   JsonDocument doc;
   DeserializationError jsonErr = deserializeJson(doc, payload);
@@ -385,7 +404,7 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     if (!isAuthorized()) {
       return PollResult::NEEDS_AUTH;
     }
-    nextPollAtMs_ = millis() + 5000;
+    nextPollAtMs_ = millis() + 600;
     return PollResult::TRANSIENT_ERROR;
   }
 
@@ -407,7 +426,10 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     return PollResult::TRANSIENT_ERROR;
   }
 
+  uint32_t tGet0 = millis();
   int status = apiHttp_.GET();
+  Serial.printf("[Diag +%lums] poll GET: status=%d (%lums) freeHeap=%u maxAlloc=%u\n",
+                millis(), status, millis() - tGet0, ESP.getFreeHeap(), ESP.getMaxAllocHeap());
 
   // If Spotify closed an idle keep-alive socket, transparently reconnect once immediately
   if (status < 0) {
@@ -628,7 +650,10 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
     return false;
   }
 
+  Serial.printf("[Diag +%lums] downloadImage: GET %s (freeHeap=%u maxAlloc=%u)\n",
+                millis(), url.c_str(), ESP.getFreeHeap(), ESP.getMaxAllocHeap());
   int status = cdnHttp.GET();
+  Serial.printf("[Diag +%lums] downloadImage: status=%d size=%d\n", millis(), status, cdnHttp.getSize());
   if (status != 200) {
     cdnHttp.end();
     cdnClient.stop();

@@ -139,22 +139,24 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   if (ssid.isEmpty()) return false;
 
   g_lastDisconnectReason = 0;
-
-  // Cleanly reset ESP32-S3 radio state machine when transitioning out of SoftAP mode
   WiFi.persistent(false);
-  WiFi.softAPdisconnect(false);
-  WiFi.disconnect(true, false);
-  WiFi.mode(WIFI_OFF);
-  delay(500);
+
+  // Only perform full WIFI_OFF teardown if we were previously running the SoftAP setup hotspot
+  if (WiFi.getMode() & WIFI_AP) {
+    WiFi.softAPdisconnect(false);
+    WiFi.disconnect(true, false);
+    WiFi.mode(WIFI_OFF);
+    delay(450);
+  }
 
   WiFi.mode(WIFI_STA);
   WiFi.setHostname(PortalConfig::MDNS_HOSTNAME);
   WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
   WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setScanMethod(WIFI_FAST_SCAN);
   WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL); // Picks strongest node on mesh Wi-Fi (Eero/Nest/Orbi)
   WiFi.setAutoReconnect(true);
-  delay(200);
+  delay(50);
 
   Serial.printf("[WiFi] Connecting to SSID '%s' (pass len=%u)...\n", ssid.c_str(), pass.length());
   if (pass.isEmpty()) {
@@ -162,13 +164,18 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   } else {
     WiFi.begin(ssid.c_str(), pass.c_str());
   }
-  WiFi.setTxPower(WIFI_POWER_19_5dBm);
+  // 15 dBm avoids ESP32-S3 PA saturation/reflection against the adjacent HUB75 matrix backplane
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   uint32_t start = millis();
   while (millis() - start < timeoutMs) {
     display_.tick();
     if (WiFi.status() == WL_CONNECTED) {
-      Serial.printf("[WiFi] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
+      Serial.printf("[WiFi] Connected! IP: %s GW: %s DNS: %s RSSI: %d dBm\n",
+                    WiFi.localIP().toString().c_str(),
+                    WiFi.gatewayIP().toString().c_str(),
+                    WiFi.dnsIP(0).toString().c_str(),
+                    WiFi.RSSI());
       return true;
     }
     delay(150);

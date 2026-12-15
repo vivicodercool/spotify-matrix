@@ -125,6 +125,7 @@ namespace {
 
 void setup() {
   Serial.begin(115200);
+  Serial.setTxTimeoutMs(0); // Never block on USB-Serial FIFO when powered from a wall USB brick!
 
   pinMode(MatrixPins::BTN_UP, INPUT_PULLUP);
   pinMode(MatrixPins::BTN_DOWN, INPUT_PULLUP);
@@ -143,7 +144,7 @@ void setup() {
   }
 
   g_display.showBootSplash();
-  delay(1200);
+  delay(600);
 
   // Hold UP + DOWN on boot for 5s to wipe Wi-Fi & Spotify credentials
   checkFactoryResetOnBoot();
