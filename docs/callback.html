@@ -2,100 +2,105 @@
 <html lang="en">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Spotify Album Matrix — Authorization</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>Spotify Album Frame — Connecting</title>
   <style>
-    :root {
-      --bg: #121212;
-      --card: #181818;
-      --green: #1DB954;
-      --green-hover: #1ed760;
-      --text: #FFFFFF;
-      --muted: #B3B3B3;
-      --danger: #E91429;
-    }
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
     body {
       margin: 0;
       min-height: 100vh;
       display: flex;
       align-items: center;
       justify-content: center;
-      padding: 20px;
-      background: var(--bg);
-      color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      padding: 22px 16px;
+      background-color: #0e1015;
+      background-image:
+        radial-gradient(circle at 15% 10%, rgba(30, 215, 96, 0.18), transparent 45%),
+        radial-gradient(circle at 85% 15%, rgba(255, 115, 155, 0.15), transparent 45%);
+      color: #f7f5f0;
+      font-family: -apple-system, BlinkMacSystemFont, "SF Pro Rounded", "Segoe UI", Roboto, sans-serif;
     }
     .card {
       width: 100%;
       max-width: 420px;
-      background: var(--card);
-      border-radius: 16px;
+      background: rgba(24, 27, 34, 0.92);
+      backdrop-filter: blur(16px);
+      border-radius: 26px;
       padding: 28px 24px;
       text-align: center;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-      border: 1px solid #282828;
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.09);
     }
-    .grid-icon {
-      width: 48px;
-      height: 48px;
-      margin: 0 auto 16px;
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 4px;
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 12px;
+      border-radius: 999px;
+      background: rgba(30, 215, 96, 0.14);
+      border: 1px solid rgba(30, 215, 96, 0.28);
+      color: #5ef092;
+      font-size: 0.76rem;
+      font-weight: 700;
     }
-    .grid-icon span {
-      border-radius: 3px;
-      background: var(--green);
+    .vinyl {
+      width: 62px;
+      height: 62px;
+      margin: 14px auto;
+      border-radius: 50%;
+      background: conic-gradient(#1f232e, #353b4d, #1f232e, #383f52, #1f232e);
+      border: 2px solid rgba(255, 255, 255, 0.12);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      box-shadow: 0 8px 20px rgba(0, 0, 0, 0.45);
+      animation: spin 5s linear infinite;
     }
-    .grid-icon span:nth-child(2n) { opacity: 0.55; }
-    h1 {
-      font-size: 1.3rem;
-      margin: 0 0 10px;
+    .vlabel {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #ff7597, #ffbe76);
+      display: flex;
+      align-items: center;
+      justify-content: center;
     }
-    p {
-      color: var(--muted);
-      font-size: 0.95rem;
-      line-height: 1.45;
-      margin: 0 0 22px;
-    }
+    .vhole { width: 6px; height: 6px; border-radius: 50%; background: #12141a; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+    h1 { font-size: 1.35rem; font-weight: 800; margin: 0 0 8px; letter-spacing: -0.02em; }
+    p { color: #a9b0bd; font-size: 0.92rem; line-height: 1.45; margin: 0 0 20px; }
     .btn {
       display: inline-block;
       width: 100%;
       padding: 14px 20px;
       border-radius: 999px;
-      background: var(--green);
-      color: #000;
-      font-weight: 700;
-      font-size: 1rem;
+      background: linear-gradient(135deg, #1ed760, #19b850);
+      color: #07140b;
+      font-weight: 800;
+      font-size: 0.98rem;
       text-decoration: none;
       border: none;
       cursor: pointer;
+      box-shadow: 0 8px 20px rgba(30, 215, 96, 0.28);
     }
-    .btn:hover { background: var(--green-hover); }
     .error {
-      color: #ff8a93;
-      background: rgba(233, 20, 41, 0.14);
-      border: 1px solid rgba(233, 20, 41, 0.4);
-      border-radius: 10px;
+      color: #ffb3bf;
+      background: rgba(255, 95, 120, 0.14);
+      border: 1px solid rgba(255, 95, 120, 0.38);
+      border-radius: 14px;
       padding: 12px;
-      font-size: 0.9rem;
+      font-size: 0.88rem;
       margin-bottom: 16px;
     }
-    details {
-      margin-top: 20px;
-      text-align: left;
-      font-size: 0.85rem;
-      color: var(--muted);
-    }
+    details { margin-top: 18px; text-align: left; font-size: 0.84rem; color: #9aa2b1; }
     summary { cursor: pointer; text-align: center; }
     input {
       width: 100%;
       margin-top: 8px;
-      padding: 10px;
-      border-radius: 8px;
-      border: 1px solid #333;
-      background: #0d0d0d;
+      padding: 11px;
+      border-radius: 11px;
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      background: rgba(10, 12, 16, 0.75);
       color: #fff;
       font-family: monospace;
       font-size: 0.8rem;
@@ -105,22 +110,19 @@
 </head>
 <body>
   <div class="card">
-    <div class="grid-icon" aria-hidden="true">
-      <span></span><span></span><span></span>
-      <span></span><span></span><span></span>
-      <span></span><span></span><span></span>
-    </div>
-    <h1 id="title">Returning to Your Album Matrix…</h1>
-    <p id="desc">Sending your Spotify authorization back to your MatrixPortal over local Wi-Fi.</p>
+    <div class="pill">&#10024; Spotify Authorized</div>
+    <div class="vinyl" aria-hidden="true"><div class="vlabel"><div class="vhole"></div></div></div>
+    <h1 id="title">Sending to Your Frame…</h1>
+    <p id="desc">Finishing the handshake with your 64x64 Album Frame over home Wi-Fi.</p>
 
     <div id="errorBox" class="error hidden"></div>
 
-    <a id="continueBtn" class="btn hidden" href="#">Tap to Finish Setup on Matrix</a>
+    <a id="continueBtn" class="btn hidden" href="#">Finish Connecting Frame &rarr;</a>
 
     <details id="fallbackBox" class="hidden">
-      <summary>Didn't redirect automatically?</summary>
+      <summary>Didn't open automatically?</summary>
       <p style="margin-top:10px;margin-bottom:6px;">
-        Make sure your phone is on the same home Wi-Fi as your Album Matrix, then tap the green button above—or copy this code into your Matrix setup page:
+        Make sure your phone is on the same home Wi-Fi as your frame, then tap the green button above—or paste this code into your frame's page:
       </p>
       <input id="manualCode" type="text" readonly onclick="this.select();" />
     </details>
@@ -141,8 +143,8 @@
       const manualCodeEl = document.getElementById("manualCode");
 
       function showError(msg) {
-        titleEl.textContent = "Authorization Incomplete";
-        descEl.textContent = "Scan the QR code on your Album Matrix to try again.";
+        titleEl.textContent = "Almost had it!";
+        descEl.textContent = "Scan the QR code on your Album Frame to try one more time.";
         errEl.textContent = msg;
         errEl.classList.remove("hidden");
       }
@@ -151,28 +153,25 @@
         showError("Spotify returned: " + err);
         return;
       }
-
       if (!code) {
         showError("No authorization code was found in the URL.");
         return;
       }
 
-      // state format: "<private-lan-ipv4>:<hex-nonce>"
       const sep = state.indexOf(":");
       if (sep === -1) {
-        showError("Invalid state parameter from device.");
+        showError("Invalid state parameter from frame.");
         return;
       }
 
       const ip = state.slice(0, sep);
       const nonce = state.slice(sep + 1);
 
-      // Strictly allow only RFC1918 private LAN IPv4 addresses to prevent open redirects
       const privateIpRegex = /^(10\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)|192\.168\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)|172\.(1[6-9]|2\d|3[0-1])\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d))$/;
       const nonceRegex = /^[a-fA-F0-9]{8,32}$/;
 
       if (!privateIpRegex.test(ip) || !nonceRegex.test(nonce)) {
-        showError("Invalid local Matrix IP address in state.");
+        showError("Invalid local Frame IP address in state.");
         return;
       }
 
@@ -187,7 +186,6 @@
       manualCodeEl.value = code;
       fallbackEl.classList.remove("hidden");
 
-      // Attempt automatic redirect to the local MatrixPortal S3
       setTimeout(function () {
         window.location.replace(targetUrl);
       }, 250);

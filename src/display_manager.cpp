@@ -6,7 +6,6 @@
 #include <math.h>
 
 namespace {
-  // Temporary decode scratch target used by JPEGDEC static C callback
   constexpr int MAX_DECODE_DIM = 160;
   uint16_t* g_decodeCanvas = nullptr;
   int g_decodeWidth = 0;
@@ -66,7 +65,6 @@ bool DisplayManager::begin(uint8_t initialBrightness) {
 }
 
 void DisplayManager::initGammaLut() {
-  // Gamma ~2.0 keeps dark album art shadows rich without crushing details
   for (int i = 0; i < 256; ++i) {
     float norm = static_cast<float>(i) / 255.0f;
     int corrected = static_cast<int>(powf(norm, 2.0f) * 255.0f + 0.5f);
@@ -94,6 +92,83 @@ void DisplayManager::setBrightness(uint8_t brightness) {
   }
 }
 
+// ============================================================================
+// Cute Pixel-Art Sprites
+// ============================================================================
+
+void DisplayManager::drawMusicNoteSprite(int16_t x, int16_t y, uint16_t color) {
+  if (!matrix_) return;
+  // Cute 7x8 beamed eighth-note pair (♫)
+  matrix_->drawFastHLine(x + 1, y, 6, color);
+  matrix_->drawFastHLine(x + 1, y + 1, 6, color);
+  matrix_->drawFastVLine(x + 1, y, 6, color);
+  matrix_->drawFastVLine(x + 6, y, 5, color);
+  matrix_->fillRect(x, y + 5, 2, 2, color);
+  matrix_->fillRect(x + 5, y + 4, 2, 2, color);
+}
+
+void DisplayManager::drawHeartSprite(int16_t x, int16_t y, uint16_t color) {
+  if (!matrix_) return;
+  // Tiny 7x6 pixel heart
+  matrix_->drawFastHLine(x + 1, y, 2, color);
+  matrix_->drawFastHLine(x + 4, y, 2, color);
+  matrix_->drawFastHLine(x, y + 1, 7, color);
+  matrix_->drawFastHLine(x, y + 2, 7, color);
+  matrix_->drawFastHLine(x + 1, y + 3, 5, color);
+  matrix_->drawFastHLine(x + 2, y + 4, 3, color);
+  matrix_->drawPixel(x + 3, y + 5, color);
+}
+
+void DisplayManager::drawSunSprite(int16_t cx, int16_t cy, uint16_t color) {
+  if (!matrix_) return;
+  matrix_->fillCircle(cx, cy, 2, color);
+  matrix_->drawPixel(cx, cy - 4, color);
+  matrix_->drawPixel(cx, cy + 4, color);
+  matrix_->drawPixel(cx - 4, cy, color);
+  matrix_->drawPixel(cx + 4, cy, color);
+  matrix_->drawPixel(cx - 3, cy - 3, color);
+  matrix_->drawPixel(cx + 3, cy - 3, color);
+  matrix_->drawPixel(cx - 3, cy + 3, color);
+  matrix_->drawPixel(cx + 3, cy + 3, color);
+}
+
+void DisplayManager::drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep) {
+  if (!matrix_) return;
+  uint16_t discDark   = matrix_->color565(24, 26, 34);
+  uint16_t discRim    = matrix_->color565(55, 60, 78);
+  uint16_t sheen      = matrix_->color565(95, 105, 135);
+  uint16_t labelCoral = matrix_->color565(255, 105, 135);
+  uint16_t labelInner = matrix_->color565(255, 190, 120);
+
+  matrix_->fillCircle(cx, cy, 12, discDark);
+  matrix_->drawCircle(cx, cy, 12, discRim);
+  matrix_->drawCircle(cx, cy, 9, matrix_->color565(36, 40, 52));
+
+  // Rotating vinyl light reflection sheen
+  switch (angleStep & 0x03) {
+    case 0:
+      matrix_->drawLine(cx - 7, cy - 7, cx - 4, cy - 4, sheen);
+      matrix_->drawLine(cx + 4, cy + 4, cx + 7, cy + 7, sheen);
+      break;
+    case 1:
+      matrix_->drawFastVLine(cx, cy - 10, 5, sheen);
+      matrix_->drawFastVLine(cx, cy + 6, 5, sheen);
+      break;
+    case 2:
+      matrix_->drawLine(cx + 7, cy - 7, cx + 4, cy - 4, sheen);
+      matrix_->drawLine(cx - 4, cy + 4, cx - 7, cy + 7, sheen);
+      break;
+    case 3:
+      matrix_->drawFastHLine(cx - 10, cy, 5, sheen);
+      matrix_->drawFastHLine(cx + 6, cy, 5, sheen);
+      break;
+  }
+
+  matrix_->fillCircle(cx, cy, 4, labelCoral);
+  matrix_->drawCircle(cx, cy, 2, labelInner);
+  matrix_->drawPixel(cx, cy, 0); // Spindle hole
+}
+
 void DisplayManager::showBrightnessOverlay(uint8_t brightness) {
   setBrightness(brightness);
   if (!matrix_) return;
@@ -105,29 +180,48 @@ void DisplayManager::showBrightnessOverlay(uint8_t brightness) {
     blitCoverBuffer();
   }
 
-  // Draw sleek bottom brightness bar overlay
-  const int barX = 6;
-  const int barY = 55;
-  const int barW = 52;
+  // Cute floating dark pill with golden sun icon + mint progress bar
+  matrix_->fillRoundRect(4, 48, 56, 13, 4, matrix_->color565(12, 14, 18));
+  matrix_->drawRoundRect(4, 48, 56, 13, 4, matrix_->color565(55, 65, 60));
+
+  drawSunSprite(12, 54, matrix_->color565(255, 200, 65));
+
+  const int barX = 20;
+  const int barY = 52;
+  const int barW = 35;
   const int barH = 5;
+  matrix_->fillRoundRect(barX, barY, barW, barH, 2, matrix_->color565(30, 38, 34));
 
-  matrix_->fillRect(barX - 2, barY - 2, barW + 4, barH + 4, matrix_->color565(10, 10, 10));
-  matrix_->drawRect(barX - 1, barY - 1, barW + 2, barH + 2, matrix_->color565(90, 90, 90));
-
-  int filled = map(brightness_, DisplayConfig::MIN_BRIGHTNESS, DisplayConfig::MAX_BRIGHTNESS, 2, barW);
-  filled = constrain(filled, 2, barW);
-  matrix_->fillRect(barX, barY, filled, barH, matrix_->color565(29, 185, 84));
+  int filled = map(brightness_, DisplayConfig::MIN_BRIGHTNESS, DisplayConfig::MAX_BRIGHTNESS, 3, barW);
+  filled = constrain(filled, 3, barW);
+  matrix_->fillRoundRect(barX, barY, filled, barH, 2, matrix_->color565(30, 215, 96));
 
   overlayActive_ = true;
   overlayUntilMs_ = millis() + 1200;
 }
 
 void DisplayManager::tick() {
-  if (overlayActive_ && static_cast<int32_t>(millis() - overlayUntilMs_) >= 0) {
+  const uint32_t now = millis();
+
+  if (overlayActive_ && static_cast<int32_t>(now - overlayUntilMs_) >= 0) {
     overlayActive_ = false;
     if (hasCover_ && !sleeping_) {
       blitCoverBuffer();
+    } else if (animMode_ == AnimMode::WAITING_VINYL) {
+      drawWaitingVinylFrame(animStep_);
     }
+  }
+
+  if (sleeping_ || overlayActive_) return;
+
+  if (animMode_ == AnimMode::WIFI_PULSE && (now - lastAnimFrameMs_ >= 360)) {
+    lastAnimFrameMs_ = now;
+    animStep_ = (animStep_ + 1) % 4;
+    drawWifiArcsFrame(animStep_);
+  } else if (animMode_ == AnimMode::WAITING_VINYL && (now - lastAnimFrameMs_ >= 180)) {
+    lastAnimFrameMs_ = now;
+    animStep_++;
+    drawWaitingVinylFrame(animStep_);
   }
 }
 
@@ -144,19 +238,63 @@ void DisplayManager::drawCenteredText(const char* text, int16_t y, uint16_t colo
 void DisplayManager::showBootSplash() {
   if (!matrix_) return;
   sleeping_ = false;
+  animMode_ = AnimMode::NONE;
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
 
-  // Corner registration dots confirm full 64x64 addressing (including Address E)
-  uint16_t green = matrix_->color565(29, 185, 84);
-  uint16_t white = matrix_->color565(180, 180, 180);
-  matrix_->fillRect(0, 0, 3, 3, green);
-  matrix_->fillRect(61, 0, 3, 3, green);
-  matrix_->fillRect(0, 61, 3, 3, green);
-  matrix_->fillRect(61, 61, 3, 3, green);
+  uint16_t frameCol = matrix_->color565(22, 85, 45);
+  uint16_t mint     = matrix_->color565(30, 215, 96);
+  uint16_t cream    = matrix_->color565(235, 225, 210);
+  uint16_t pink     = matrix_->color565(255, 115, 150);
+  uint16_t gold     = matrix_->color565(255, 205, 85);
 
-  drawCenteredText("SPOTIFY", 20, green);
-  drawCenteredText("MATRIX", 32, white);
+  matrix_->drawRoundRect(1, 1, 62, 62, 7, frameCol);
+  // Subtle corner sparkles (also verifies full 64x64 row addressing)
+  matrix_->drawPixel(0, 0, mint);
+  matrix_->drawPixel(63, 0, mint);
+  matrix_->drawPixel(0, 63, mint);
+  matrix_->drawPixel(63, 63, mint);
+
+  drawVinylSprite(29, 24, 0);
+  drawMusicNoteSprite(45, 10, gold);
+  drawHeartSprite(10, 11, pink);
+
+  drawCenteredText("SPOTIFY", 42, mint);
+  drawCenteredText("FRAME", 51, cream);
+}
+
+void DisplayManager::drawWifiArcsFrame(uint8_t step) {
+  if (!matrix_) return;
+  uint16_t onCol  = matrix_->color565(30, 215, 96);
+  uint16_t dimCol = matrix_->color565(18, 45, 28);
+
+  // Clear icon box before redrawing pulsing arcs
+  matrix_->fillRect(20, 4, 24, 15, 0);
+
+  // Base dot
+  matrix_->fillCircle(32, 16, 1, onCol);
+
+  // Inner arc
+  uint16_t c1 = (step >= 1) ? onCol : dimCol;
+  matrix_->drawFastHLine(29, 12, 7, c1);
+  matrix_->drawPixel(28, 13, c1);
+  matrix_->drawPixel(36, 13, c1);
+
+  // Middle arc
+  uint16_t c2 = (step >= 2) ? onCol : dimCol;
+  matrix_->drawFastHLine(27, 9, 11, c2);
+  matrix_->drawFastHLine(25, 10, 2, c2);
+  matrix_->drawFastHLine(38, 10, 2, c2);
+  matrix_->drawPixel(24, 11, c2);
+  matrix_->drawPixel(40, 11, c2);
+
+  // Outer arc
+  uint16_t c3 = (step >= 3) ? onCol : dimCol;
+  matrix_->drawFastHLine(25, 6, 15, c3);
+  matrix_->drawFastHLine(23, 7, 2, c3);
+  matrix_->drawFastHLine(40, 7, 2, c3);
+  matrix_->drawPixel(22, 8, c3);
+  matrix_->drawPixel(42, 8, c3);
 }
 
 void DisplayManager::showWifiSetupScreen(const char* apSsid) {
@@ -165,78 +303,165 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid) {
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
 
-  uint16_t green = matrix_->color565(29, 185, 84);
-  uint16_t white = matrix_->color565(190, 190, 190);
-  uint16_t gray  = matrix_->color565(110, 110, 110);
+  uint16_t border = matrix_->color565(22, 70, 40);
+  uint16_t mint   = matrix_->color565(30, 215, 96);
+  uint16_t cream  = matrix_->color565(235, 228, 215);
+  uint16_t muted  = matrix_->color565(130, 140, 150);
 
-  drawCenteredText("WIFI SETUP", 4, green);
-  matrix_->drawFastHLine(4, 14, 56, gray);
-  drawCenteredText("Join WiFi:", 18, gray);
-  drawCenteredText("Spotify", 29, white);
-  drawCenteredText("Matrix", 39, white);
-  drawCenteredText("192.168.4.1", 52, green);
+  matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
+
+  animMode_ = AnimMode::WIFI_PULSE;
+  animStep_ = 1;
+  lastAnimFrameMs_ = millis();
+  drawWifiArcsFrame(animStep_);
+
+  drawCenteredText("Join WiFi", 21, muted);
+  drawCenteredText("Spotify", 32, cream);
+  drawCenteredText("Matrix", 41, cream);
+  drawCenteredText("192.168.4.1", 52, mint);
   (void)apSsid;
 }
 
 void DisplayManager::showQrSetupScreen(const String& setupUrl, const String& ipText, bool showTextFallback) {
   if (!matrix_) return;
   sleeping_ = false;
+  animMode_ = AnimMode::NONE;
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
 
   if (showTextFallback) {
-    uint16_t green = matrix_->color565(29, 185, 84);
-    uint16_t white = matrix_->color565(190, 190, 190);
-    uint16_t gray  = matrix_->color565(110, 110, 110);
+    uint16_t border = matrix_->color565(22, 75, 42);
+    uint16_t mint   = matrix_->color565(30, 215, 96);
+    uint16_t cream  = matrix_->color565(235, 228, 215);
+    uint16_t pink   = matrix_->color565(255, 115, 150);
+    uint16_t muted  = matrix_->color565(130, 140, 150);
 
-    drawCenteredText("LINK ACCT", 6, green);
-    drawCenteredText("Open URL:", 20, gray);
+    matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
+    drawHeartSprite(11, 7, pink);
+    drawMusicNoteSprite(46, 6, mint);
+    drawCenteredText("SCAN/OPEN", 17, mint);
+    drawCenteredText("http://", 29, muted);
 
-    // Split IP neatly across two lines if longer than 10 chars
     int secondDot = ipText.indexOf('.', ipText.indexOf('.') + 1);
     if (ipText.length() > 10 && secondDot > 0) {
       String part1 = ipText.substring(0, secondDot + 1);
       String part2 = ipText.substring(secondDot + 1);
-      drawCenteredText(part1.c_str(), 33, white);
-      drawCenteredText(part2.c_str(), 44, white);
+      drawCenteredText(part1.c_str(), 40, cream);
+      drawCenteredText(part2.c_str(), 50, cream);
     } else {
-      drawCenteredText(ipText.c_str(), 36, white);
+      drawCenteredText(ipText.c_str(), 44, cream);
     }
     return;
   }
 
-  // Version 3 QR code is 29x29 modules -> 58x58 px at 2x scale + 3px quiet zone = 64x64!
+  // Use compact Version 2 QR (25x25 -> 50x50px) whenever URL <= 31 chars so we can frame it in a cute mint card!
+  const uint8_t qrVersion = (setupUrl.length() <= 31) ? 2 : 3;
   QRCode qrcode;
   uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
-  qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, setupUrl.c_str());
+  qrcode_initText(&qrcode, qrcodeBytes, qrVersion, ECC_LOW, setupUrl.c_str());
 
-  // Soft white prevents phone camera LED glare/bloom so QR scans instantly
-  uint16_t qrWhite = matrix_->color565(145, 145, 145);
-  uint16_t qrBlack = 0;
+  uint16_t qrWhite = matrix_->color565(155, 155, 155); // Soft glare-free white for instant phone scan
+  uint16_t mintRim = matrix_->color565(30, 195, 90);
+  uint16_t darkBg  = matrix_->color565(10, 28, 16);
 
-  matrix_->fillScreen(qrWhite);
+  if (qrVersion == 2) {
+    // 50x50 QR centered at (7,7), wrapped in a rounded 58x58 white card + glowing mint outer border
+    matrix_->fillScreen(darkBg);
+    matrix_->drawRoundRect(0, 0, 64, 64, 7, mintRim);
+    matrix_->drawRoundRect(1, 1, 62, 62, 6, matrix_->color565(18, 95, 45));
+    matrix_->fillRoundRect(3, 3, 58, 58, 4, qrWhite);
+  } else {
+    matrix_->fillScreen(qrWhite);
+  }
+
   const int scale = 2;
   const int offset = (64 - (qrcode.size * scale)) / 2;
 
   for (uint8_t y = 0; y < qrcode.size; ++y) {
     for (uint8_t x = 0; x < qrcode.size; ++x) {
       if (qrcode_getModule(&qrcode, x, y)) {
-        matrix_->fillRect(offset + x * scale, offset + y * scale, scale, scale, qrBlack);
+        matrix_->fillRect(offset + x * scale, offset + y * scale, scale, scale, 0);
       }
     }
   }
 }
 
-void DisplayManager::showStatusMessage(const char* title, const char* line1, const char* line2, uint16_t titleColor) {
+void DisplayManager::drawWaitingVinylFrame(uint8_t step) {
+  if (!matrix_) return;
+
+  // Clear upper animation stage while keeping rounded border & bottom caption flicker-free
+  matrix_->fillRect(4, 4, 56, 40, 0);
+
+  // Rotating vinyl record on the left
+  drawVinylSprite(21, 24, step);
+
+  // Cute bobbing musical note & heart
+  int16_t noteBob = (step & 0x02) ? -1 : 1;
+  drawMusicNoteSprite(38, 10 + noteBob, matrix_->color565(255, 205, 85));
+  drawHeartSprite(50, 11 - noteBob, matrix_->color565(255, 110, 145));
+
+  // 4 animated pastel/mint equalizer bars on the right
+  static const uint8_t eqHeights[8][4] = {
+    {6, 13, 9, 15},
+    {9, 16, 12, 10},
+    {13, 11, 16, 7},
+    {15, 7, 13, 11},
+    {11, 10, 8, 16},
+    {7, 15, 11, 13},
+    {10, 17, 15, 8},
+    {8, 12, 11, 14}
+  };
+  const uint8_t* h = eqHeights[step & 0x07];
+  uint16_t barCols[4] = {
+    matrix_->color565(30, 215, 96),
+    matrix_->color565(90, 230, 160),
+    matrix_->color565(255, 130, 165),
+    matrix_->color565(255, 200, 90)
+  };
+
+  for (int i = 0; i < 4; ++i) {
+    int bx = 38 + (i * 5);
+    int bh = h[i];
+    int by = 37 - bh;
+    matrix_->fillRect(bx, by, 3, bh, barCols[i]);
+  }
+}
+
+void DisplayManager::showWaitingForMusicScreen() {
   if (!matrix_) return;
   sleeping_ = false;
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
 
-  uint16_t white = matrix_->color565(185, 185, 185);
-  drawCenteredText(title, 12, titleColor);
-  if (line1) drawCenteredText(line1, 28, white);
-  if (line2) drawCenteredText(line2, 40, white);
+  uint16_t border = matrix_->color565(24, 75, 45);
+  uint16_t cream  = matrix_->color565(235, 225, 210);
+
+  matrix_->drawRoundRect(0, 0, 64, 64, 7, border);
+  drawCenteredText("PLAY MUSIC", 49, cream);
+
+  animMode_ = AnimMode::WAITING_VINYL;
+  animStep_ = 0;
+  lastAnimFrameMs_ = millis();
+  drawWaitingVinylFrame(0);
+}
+
+void DisplayManager::showStatusMessage(const char* title, const char* line1, const char* line2, uint16_t titleColor) {
+  if (!matrix_) return;
+  sleeping_ = false;
+  animMode_ = AnimMode::NONE;
+  matrix_->setBrightness8(brightness_);
+  matrix_->fillScreen(0);
+
+  uint16_t border = matrix_->color565(32, 38, 48);
+  uint16_t cream  = matrix_->color565(225, 220, 212);
+  uint16_t muted  = matrix_->color565(155, 165, 175);
+
+  matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
+  drawMusicNoteSprite(29, 5, titleColor);
+
+  drawCenteredText(title, 18, titleColor);
+  if (line1) drawCenteredText(line1, 33, cream);
+  if (line2) drawCenteredText(line2, 45, muted);
 }
 
 bool DisplayManager::renderJpegCover(const uint8_t* jpegData, size_t jpegLen) {
@@ -258,11 +483,11 @@ bool DisplayManager::renderJpegCover(const uint8_t* jpegData, size_t jpegLen) {
   int scaledH = srcH;
 
   if (srcW >= 500 || srcH >= 500) {
-    scaleOption = JPEG_SCALE_EIGHTH; // e.g. 640x640 -> 80x80
+    scaleOption = JPEG_SCALE_EIGHTH;
     scaledW = (srcW + 7) / 8;
     scaledH = (srcH + 7) / 8;
   } else if (srcW >= 240 || srcH >= 240) {
-    scaleOption = JPEG_SCALE_QUARTER; // e.g. 300x300 -> 75x75
+    scaleOption = JPEG_SCALE_QUARTER;
     scaledW = (srcW + 3) / 4;
     scaledH = (srcH + 3) / 4;
   } else if (srcW > MAX_DECODE_DIM || srcH > MAX_DECODE_DIM) {
@@ -303,7 +528,6 @@ bool DisplayManager::renderJpegCover(const uint8_t* jpegData, size_t jpegLen) {
     return false;
   }
 
-  // Resample decoded image (fast 1:1 when 64x64, center-cropped mapping otherwise) into 64x64 backbuffer
   for (int y = 0; y < 64; ++y) {
     int sy = (scaledH == 64) ? y : (y * scaledH) / 64;
     if (sy >= scaledH) sy = scaledH - 1;
@@ -318,6 +542,7 @@ bool DisplayManager::renderJpegCover(const uint8_t* jpegData, size_t jpegLen) {
   free(g_decodeCanvas);
   g_decodeCanvas = nullptr;
 
+  animMode_ = AnimMode::NONE;
   hasCover_ = true;
   sleeping_ = false;
   matrix_->setBrightness8(brightness_);
@@ -337,6 +562,7 @@ void DisplayManager::blitCoverBuffer() {
 
 void DisplayManager::redrawCachedCover() {
   if (!matrix_ || !hasCover_) return;
+  animMode_ = AnimMode::NONE;
   sleeping_ = false;
   matrix_->setBrightness8(brightness_);
   blitCoverBuffer();
@@ -350,7 +576,8 @@ void DisplayManager::clearCoverCache() {
 void DisplayManager::sleepDisplay() {
   if (!matrix_ || sleeping_) return;
   sleeping_ = true;
-  clearCoverCache(); // Clear cached Spotify artwork when sleeping per Terms minimal caching
+  animMode_ = AnimMode::NONE;
+  clearCoverCache();
   matrix_->fillScreen(0);
   matrix_->setBrightness8(0);
 }

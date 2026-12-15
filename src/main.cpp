@@ -126,7 +126,7 @@ void setup() {
   g_portal.beginHttpServer([]() {
     g_showingQrScreen = false;
     g_waitingForFirstSong = true;
-    g_display.showStatusMessage("LINKED!", "Play music", "on Spotify", 0x1DB9);
+    g_display.showWaitingForMusicScreen();
     g_spotify.forceImmediatePoll();
   });
 
@@ -134,7 +134,7 @@ void setup() {
     enterQrSetupView();
   } else {
     g_waitingForFirstSong = true;
-    g_display.showStatusMessage("READY", "Checking", "Spotify...", 0x1DB9);
+    g_display.showWaitingForMusicScreen();
     g_spotify.forceImmediatePoll();
   }
 }
@@ -191,8 +191,6 @@ void loop() {
         if (idleMs >= PollConfig::SLEEP_AFTER_IDLE_MS) {
           g_waitingForFirstSong = false;
           g_display.sleepDisplay();
-        } else if (g_waitingForFirstSong) {
-          g_display.showStatusMessage("LINKED!", "Play music", "on Spotify", 0x1DB9);
         }
         break;
       }

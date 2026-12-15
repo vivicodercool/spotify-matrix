@@ -51,6 +51,67 @@ namespace {
     WiFi.scanDelete();
     return nets;
   }
+
+  // Shared cozy gift CSS theme for both Captive Wi-Fi Setup and Local Companion UI
+  const char* kCozyThemeCss =
+    "*{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}"
+    "body{margin:0;min-height:100vh;padding:22px 16px;background-color:#0e1015;"
+    "background-image:radial-gradient(circle at 15% 10%,rgba(30,215,96,.18),transparent 45%),"
+    "radial-gradient(circle at 85% 15%,rgba(255,115,155,.14),transparent 45%);"
+    "color:#f7f5f0;font-family:-apple-system,BlinkMacSystemFont,'SF Pro Rounded','Segoe UI',Roboto,sans-serif;"
+    "display:flex;align-items:center;justify-content:center;}"
+    ".card{width:100%;max-width:420px;background:rgba(24,27,34,.92);backdrop-filter:blur(16px);"
+    "border:1px solid rgba(255,255,255,.09);border-radius:26px;padding:26px 22px;"
+    "box-shadow:0 20px 50px rgba(0,0,0,.55),inset 0 1px 0 rgba(255,255,255,.08);}"
+    ".pill{display:inline-flex;align-items:center;gap:6px;padding:5px 12px;border-radius:999px;"
+    "background:rgba(30,215,96,.14);border:1px solid rgba(30,215,96,.28);color:#5ef092;"
+    "font-size:.76rem;font-weight:700;letter-spacing:.03em;}"
+    ".hero{text-align:center;margin-bottom:18px;}"
+    ".vinyl-wrap{width:64px;height:64px;margin:12px auto 12px;position:relative;display:flex;align-items:center;justify-content:center;}"
+    ".vinyl{width:60px;height:60px;border-radius:50%;background:conic-gradient(#1f232e,#353b4d,#1f232e,#383f52,#1f232e);"
+    "border:2px solid rgba(255,255,255,.12);display:flex;align-items:center;justify-content:center;"
+    "box-shadow:0 8px 20px rgba(0,0,0,.45);animation:spin 7s linear infinite;}"
+    ".vlabel{width:22px;height:22px;border-radius:50%;background:linear-gradient(135deg,#ff7597,#ffbe76);"
+    "display:flex;align-items:center;justify-content:center;}"
+    ".vhole{width:6px;height:6px;border-radius:50%;background:#12141a;}"
+    "@keyframes spin{to{transform:rotate(360deg);}}"
+    "h1{margin:0 0 6px;font-size:1.38rem;font-weight:800;letter-spacing:-.02em;}"
+    ".sub{color:#a9b0bd;font-size:.9rem;line-height:1.45;margin:0;}"
+    ".err{background:rgba(255,95,120,.14);border:1px solid rgba(255,95,120,.38);color:#ffb3bf;"
+    "border-radius:14px;padding:12px 14px;font-size:.86rem;margin:14px 0;line-height:1.4;}"
+    ".netlist{max-height:220px;overflow-y:auto;display:flex;flex-direction:column;gap:7px;margin:16px 0;padding-right:2px;}"
+    ".net{display:flex;justify-content:space-between;align-items:center;padding:12px 14px;"
+    "border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.06);"
+    "cursor:pointer;transition:all .15s ease;font-size:.94rem;font-weight:600;}"
+    ".net.sel{background:rgba(30,215,96,.16);border-color:#1ed760;color:#fff;}"
+    ".bars{display:inline-flex;align-items:flex-end;gap:2px;height:13px;margin-left:8px;}"
+    ".bars i{display:block;width:3px;border-radius:2px;background:rgba(255,255,255,.22);}"
+    ".bars i.on{background:#1ed760;}"
+    "label.fl{display:block;font-size:.82rem;color:#c7ccd6;margin:12px 0 6px;font-weight:600;}"
+    "input[type=text],input[type=password]{width:100%;padding:12px 14px;border-radius:13px;"
+    "border:1px solid rgba(255,255,255,.12);background:rgba(10,12,16,.75);color:#fff;font-size:.96rem;outline:none;}"
+    "input[type=text]:focus,input[type=password]:focus{border-color:#1ed760;}"
+    ".showpw{display:inline-flex;align-items:center;gap:8px;margin-top:9px;font-size:.83rem;color:#a9b0bd;cursor:pointer;}"
+    ".btn{display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px 18px;"
+    "border-radius:999px;background:linear-gradient(135deg,#1ed760,#19b850);color:#07140b;"
+    "font-weight:800;font-size:.98rem;text-decoration:none;border:none;cursor:pointer;margin-top:16px;"
+    "box-shadow:0 8px 20px rgba(30,215,96,.28);transition:transform .1s ease;}"
+    ".btn:active{transform:scale(.98);}"
+    ".btn-sec{background:rgba(255,255,255,.07);color:#e6e9ef;box-shadow:none;font-weight:600;margin-top:10px;}"
+    ".btn-danger{background:rgba(255,95,120,.14);color:#ff9ead;box-shadow:none;font-weight:600;margin-top:10px;}"
+    ".box{background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.07);border-radius:18px;padding:16px;margin:14px 0;}"
+    ".eq{display:inline-flex;align-items:flex-end;gap:3px;height:14px;margin-right:6px;}"
+    ".eq span{width:3px;border-radius:2px;background:#1ed760;animation:eqb .8s ease-in-out infinite alternate;}"
+    ".eq span:nth-child(1){height:6px;animation-delay:0s;}"
+    ".eq span:nth-child(2){height:13px;animation-delay:.2s;background:#ff7597;}"
+    ".eq span:nth-child(3){height:9px;animation-delay:.4s;background:#ffbe76;}"
+    "@keyframes eqb{from{height:4px;}to{height:14px;}}"
+    "input[type=range]{width:100%;accent-color:#1ed760;margin-top:8px;cursor:pointer;}"
+    ".link-muted{display:block;text-align:center;color:#9aa2b1;font-size:.83rem;margin-top:14px;text-decoration:none;}"
+    "details{margin-top:14px;color:#9aa2b1;font-size:.84rem;}"
+    "summary{cursor:pointer;text-align:center;padding:6px;list-style:none;}"
+    ".attr{display:flex;align-items:center;gap:8px;justify-content:center;margin-top:20px;padding-top:14px;"
+    "border-top:1px solid rgba(255,255,255,.06);color:#9aa2b1;font-size:.78rem;}";
 }
 
 PortalServer::PortalServer(DisplayManager& display, SpotifyClient& spotify, Preferences& prefs)
@@ -79,8 +140,7 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
   String savedPass = prefs_.getString("wifi_pass", "");
 
   if (!forceCaptivePortal && savedSsid.length() > 0) {
-    display_.showStatusMessage("WIFI", "Connecting...", savedSsid.c_str(), 0x1DB9);
-    // Try twice (24s total) so a home router rebooting after a power outage reconnects automatically
+    display_.showStatusMessage("WIFI", "Joining...", savedSsid.c_str(), 0x1DB9);
     if (tryConnectSta(savedSsid, savedPass, 12000) || tryConnectSta(savedSsid, savedPass, 12000)) {
       MDNS.begin(PortalConfig::MDNS_HOSTNAME);
       MDNS.addService("http", "tcp", 80);
@@ -101,11 +161,9 @@ bool PortalServer::runCaptiveWifiSetup() {
   String errorBanner;
 
   while (true) {
-    // 1. Pre-scan 2.4 GHz networks BEFORE starting the hotspot so the AP never channel-hops!
-    display_.showStatusMessage("WIFI SETUP", "Scanning", "Wi-Fi...", 0x1DB9);
+    display_.showStatusMessage("HELLO!", "Finding", "Wi-Fi...", 0x1DB9);
     std::vector<ScannedNet> networks = scanNearby24Ghz();
 
-    // 2. Start rock-solid pure WIFI_AP hotspot on 192.168.4.1
     IPAddress apIp(192, 168, 4, 1);
     IPAddress subnet(255, 255, 255, 0);
 
@@ -128,29 +186,17 @@ bool PortalServer::runCaptiveWifiSetup() {
 
     auto sendSetupPage = [&]() {
       String page;
-      page.reserve(4600);
+      page.reserve(6400);
       page += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
-              "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
-              "<title>Album Matrix Wi-Fi Setup</title><style>"
-              "*{box-sizing:border-box;}"
-              "body{margin:0;padding:18px;background:#121212;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;justify-content:center;}"
-              ".card{width:100%;max-width:420px;background:#181818;border:1px solid #282828;border-radius:16px;padding:22px;}"
-              "h1{margin:0 0 6px;font-size:1.3rem;}"
-              ".sub{color:#b3b3b3;font-size:.88rem;margin-bottom:14px;line-height:1.4;}"
-              ".err{background:rgba(233,20,41,.16);border:1px solid rgba(233,20,41,.45);color:#ff9ba3;border-radius:10px;padding:11px;font-size:.86rem;margin-bottom:14px;}"
-              ".netlist{max-height:210px;overflow-y:auto;border:1px solid #2c2c2c;border-radius:10px;background:#101010;margin-bottom:14px;}"
-              ".net{display:flex;justify-content:space-between;align-items:center;padding:11px 13px;border-bottom:1px solid #222;cursor:pointer;font-size:.93rem;}"
-              ".net:last-child{border-bottom:none;}"
-              ".net:active,.net.sel{background:#1e3a28;color:#1ed760;}"
-              ".rssi{color:#888;font-size:.78rem;margin-left:8px;white-space:nowrap;}"
-              "label{display:block;font-size:.84rem;color:#ccc;margin:10px 0 5px;font-weight:600;}"
-              "input[type=text],input[type=password]{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #383838;background:#0c0c0c;color:#fff;font-size:.96rem;}"
-              ".showpw{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:.84rem;color:#b3b3b3;font-weight:400;}"
-              ".btn{display:block;width:100%;padding:14px;border-radius:999px;background:#1DB954;color:#000;font-weight:700;font-size:1rem;border:none;cursor:pointer;margin-top:16px;}"
-              ".rescan{display:block;text-align:center;color:#b3b3b3;font-size:.84rem;margin-top:14px;text-decoration:underline;}"
-              "</style></head><body><div class='card'>"
-              "<h1>Connect Album Matrix</h1>"
-              "<div class='sub'>Select your <strong>2.4 GHz</strong> home Wi-Fi network below:</div>";
+              "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'/>"
+              "<title>Album Frame Setup</title><style>";
+      page += kCozyThemeCss;
+      page += "</style></head><body><div class='card'><div class='hero'>"
+              "<div class='pill'>&#10024; Step 1 of 2 &middot; Home Wi-Fi</div>"
+              "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
+              "<h1>Welcome to Your Frame!</h1>"
+              "<p class='sub'>Tap your home <strong>2.4 GHz</strong> Wi-Fi below so your display can fetch live album art.</p>"
+              "</div>";
 
       if (!errorBanner.isEmpty()) {
         page += "<div class='err'>" + htmlEscape(errorBanner) + "</div>";
@@ -159,26 +205,36 @@ bool PortalServer::runCaptiveWifiSetup() {
       if (!networks.empty()) {
         page += "<div class='netlist'>";
         for (size_t i = 0; i < networks.size(); ++i) {
-          String escapedAttr = htmlEscape(networks[i].ssid);
-          int qual = constrain(2 * (networks[i].rssi + 100), 5, 100);
-          page += "<div class='net' data-ssid=\"" + escapedAttr + "\" onclick='pickNet(this)'>"
-                  "<span>" + escapedAttr + "</span>"
-                  "<span class='rssi'>" + String(qual) + "%" + (networks[i].open ? "" : " &#128274;") + "</span></div>";
+          String escaped = htmlEscape(networks[i].ssid);
+          int rssi = networks[i].rssi;
+          int bars = (rssi >= -58) ? 4 : (rssi >= -68) ? 3 : (rssi >= -78) ? 2 : 1;
+
+          page += "<div class='net' data-ssid=\"" + escaped + "\" onclick='pickNet(this)'>"
+                  "<span>" + escaped + "</span>"
+                  "<span style='display:inline-flex;align-items:center;gap:6px;color:#9aa2b1;font-size:.78rem;'>"
+                  + String(networks[i].open ? "Open" : "&#128274;") +
+                  "<span class='bars'>"
+                  "<i style='height:4px' class='" + String(bars >= 1 ? "on" : "") + "'></i>"
+                  "<i style='height:7px' class='" + String(bars >= 2 ? "on" : "") + "'></i>"
+                  "<i style='height:10px' class='" + String(bars >= 3 ? "on" : "") + "'></i>"
+                  "<i style='height:13px' class='" + String(bars >= 4 ? "on" : "") + "'></i>"
+                  "</span></span></div>";
         }
         page += "</div>";
       } else {
-        page += "<div class='sub' style='color:#ffbe76;'>No 2.4 GHz networks detected—type your Wi-Fi name below or tap Rescan.</div>";
+        page += "<div class='err' style='color:#ffd699;border-color:rgba(255,190,118,.35);background:rgba(255,190,118,.1);'>"
+                "No 2.4 GHz networks popped up yet—type your Wi-Fi name below or tap Refresh.</div>";
       }
 
-      page += "<form method='POST' action='/save' onsubmit=\"document.getElementById('sbtn').textContent='Connecting...';\">"
-              "<label for='ssid'>Wi-Fi Network Name (SSID)</label>"
-              "<input id='ssid' name='ssid' type='text' placeholder='Tap a network above or type SSID' required autocapitalize='none' autocorrect='off'/>"
-              "<label for='pass'>Wi-Fi Password</label>"
-              "<input id='pass' name='pass' type='password' placeholder='Leave blank if open network' autocapitalize='none' autocorrect='off'/>"
+      page += "<form method='POST' action='/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Joining Wi-Fi...';b.style.opacity='.75';\">"
+              "<label class='fl' for='ssid'>Wi-Fi Network</label>"
+              "<input id='ssid' name='ssid' type='text' placeholder='Tap a network above or type name' required autocapitalize='none' autocorrect='off'/>"
+              "<label class='fl' for='pass'>Password</label>"
+              "<input id='pass' name='pass' type='password' placeholder='Enter Wi-Fi password' autocapitalize='none' autocorrect='off'/>"
               "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
-              "<button id='sbtn' class='btn' type='submit'>Connect to Wi-Fi</button>"
+              "<button id='sbtn' class='btn' type='submit'>Connect &amp; Continue &rarr;</button>"
               "</form>"
-              "<a class='rescan' href='/rescan'>Rescan Wi-Fi Networks</a>"
+              "<a class='link-muted' href='/rescan'>&#8635; Refresh Wi-Fi List</a>"
               "<script>"
               "function pickNet(el){"
               "document.querySelectorAll('.net').forEach(function(n){n.classList.remove('sel');});"
@@ -195,10 +251,15 @@ bool PortalServer::runCaptiveWifiSetup() {
     apServer.on("/", HTTP_GET, sendSetupPage);
 
     apServer.on("/rescan", HTTP_GET, [&]() {
-      apServer.send(200, "text/html; charset=utf-8",
-        "<html><body style='background:#121212;color:#fff;font-family:sans-serif;text-align:center;padding:40px;'>"
-        "<h2>Scanning Wi-Fi...</h2><p>Reconnect to <strong>SpotifyMatrix-Setup</strong> in 3 seconds if disconnected.</p>"
-        "<script>setTimeout(function(){location.href='/';},3500);</script></body></html>");
+      String rescanHtml =
+        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><style>";
+      rescanHtml += kCozyThemeCss;
+      rescanHtml += "</style></head><body><div class='card'><div class='hero'>"
+                    "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
+                    "<h1>Refreshing Wi-Fi…</h1>"
+                    "<p class='sub'>Scanning nearby networks. Rejoin <strong>SpotifyMatrix-Setup</strong> in a moment if your phone switches networks.</p>"
+                    "</div><script>setTimeout(function(){location.href='/';},3600);</script></div></body></html>";
+      apServer.send(200, "text/html; charset=utf-8", rescanHtml);
       delay(250);
       requestedRescan = true;
     });
@@ -215,18 +276,19 @@ bool PortalServer::runCaptiveWifiSetup() {
       }
 
       String ok =
-        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/>"
-        "<title>Connecting...</title></head><body style='margin:0;padding:28px;background:#121212;color:#fff;font-family:-apple-system,sans-serif;text-align:center;'>"
-        "<div style='max-width:380px;margin:30px auto;background:#181818;border-radius:16px;padding:24px;border:1px solid #282828;'>"
-        "<h2 style='color:#1DB954;margin-top:0;'>Connecting to " + htmlEscape(submittedSsid) + "…</h2>"
-        "<p style='color:#b3b3b3;line-height:1.45;'>Watch your <strong>64x64 Album Matrix</strong> screen! Once connected, a <strong>QR code</strong> will appear on the LEDs to link your Spotify account.</p>"
-        "</div></body></html>";
+        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><style>";
+      ok += kCozyThemeCss;
+      ok += "</style></head><body><div class='card'><div class='hero'>"
+            "<div class='pill'>&#10024; Almost There!</div>"
+            "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
+            "<h1>Joining " + htmlEscape(submittedSsid) + "…</h1>"
+            "<p class='sub'>Look at your <strong>64x64 LED Frame</strong>! As soon as it connects, a glowing <strong>QR code</strong> will appear—scan it with your camera to link Spotify.</p>"
+            "</div></div></body></html>";
       apServer.send(200, "text/html; charset=utf-8", ok);
       delay(400);
       gotCredentials = true;
     });
 
-    // Redirect all iOS / Android / Windows captive portal probes straight to our single-page form
     apServer.onNotFound([&]() {
       apServer.sendHeader("Location", "http://192.168.4.1/");
       apServer.send(302, "text/plain", "");
@@ -237,6 +299,7 @@ bool PortalServer::runCaptiveWifiSetup() {
     while (!gotCredentials && !requestedRescan) {
       dns.processNextRequest();
       apServer.handleClient();
+      display_.tick(); // Keep cute pulsing pixel Wi-Fi arcs animating smoothly!
       delay(5);
     }
 
@@ -256,8 +319,8 @@ bool PortalServer::runCaptiveWifiSetup() {
       return true;
     }
 
-    display_.showStatusMessage("WIFI FAIL", "Check pass", "Retrying...", 0xF800);
-    errorBanner = "Could not connect to \"" + submittedSsid + "\". Double-check your password (and make sure it is a 2.4 GHz Wi-Fi network).";
+    display_.showStatusMessage("OOPS!", "Check WiFi", "password", 0xF800);
+    errorBanner = "Couldn't join \"" + submittedSsid + "\". Double-check the password (and make sure it's a 2.4 GHz network).";
     delay(2000);
   }
 }
@@ -318,93 +381,103 @@ String PortalServer::htmlEscape(const String& s) {
 
 void PortalServer::handleRoot() {
   String html;
-  html.reserve(4096);
+  html.reserve(5600);
 
   html += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
-          "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
-          "<title>Album Matrix</title><style>"
-          "body{margin:0;padding:20px;background:#121212;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;justify-content:center;}"
-          ".card{width:100%;max-width:440px;background:#181818;border:1px solid #282828;border-radius:16px;padding:24px;box-shadow:0 10px 30px rgba(0,0,0,.45);}"
-          "h1{margin:0 0 6px;font-size:1.35rem;}"
-          ".sub{color:#b3b3b3;font-size:.9rem;margin-bottom:18px;}"
-          ".btn{display:block;width:100%;box-sizing:border-box;text-align:center;padding:13px 18px;border-radius:999px;background:#1DB954;color:#000;font-weight:700;font-size:.98rem;text-decoration:none;border:none;cursor:pointer;margin-top:10px;}"
-          ".btn-sec{background:#2a2a2a;color:#fff;font-weight:600;}"
-          ".btn-danger{background:#3a161b;color:#ff8a93;font-weight:600;}"
-          ".box{background:#101010;border:1px solid #2a2a2a;border-radius:12px;padding:14px;margin:14px 0;}"
-          ".err{background:rgba(233,20,41,.14);border:1px solid rgba(233,20,41,.45);color:#ff9ba3;border-radius:10px;padding:12px;font-size:.88rem;margin:12px 0;line-height:1.4;}"
-          "input[type=text]{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #333;background:#0c0c0c;color:#fff;margin-top:6px;}"
-          "input[type=range]{width:100%;accent-color:#1DB954;}"
-          ".attr{display:flex;align-items:center;gap:8px;justify-content:center;margin-top:20px;color:#b3b3b3;font-size:.8rem;}"
-          "svg{flex-shrink:0;}"
-          "</style></head><body><div class='card'>";
+          "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'/>"
+          "<title>Spotify Album Frame</title><style>";
+  html += kCozyThemeCss;
+  html += "</style></head><body><div class='card'><div class='hero'>";
 
-  html += "<h1>64x64 Album Matrix</h1>";
-  html += "<div class='sub'>Connected on Wi-Fi (" + htmlEscape(localIpString()) + ")</div>";
+  if (!spotify_.isAuthorized()) {
+    html += "<div class='pill'>&#10024; Step 2 of 2 &middot; Link Spotify</div>";
+  } else {
+    html += "<div class='pill'>&#9679; Live &middot; " + htmlEscape(localIpString()) + "</div>";
+  }
+
+  html += "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
+          "<h1>Spotify Album Frame</h1>"
+          "<p class='sub'>"
+       + String(spotify_.isAuthorized()
+                  ? "Made just for you &mdash; play any song on Spotify to light up your frame!"
+                  : "Wi-Fi is connected! One quick tap links your Spotify profile.")
+       + "</p></div>";
 
   if (!spotify_.lastError().isEmpty()) {
     html += "<div class='err'>" + htmlEscape(spotify_.lastError()) + "</div>";
   }
 
   if (spotify_.isQuotaHalted() || spotify_.isForbiddenHalted()) {
-    html += "<form method='POST' action='/resume'><button class='btn' type='submit'>Resume Spotify Polling</button></form>";
+    html += "<form method='POST' action='/resume'><button class='btn' type='submit'>Resume Spotify Updates</button></form>";
   }
 
   if (!spotify_.isClientIdConfigured()) {
-    html += "<div class='box'><strong>Setup Required: Spotify Client ID</strong>"
-            "<p style='color:#b3b3b3;font-size:.85rem;margin:6px 0;'>Paste your App Client ID from the Spotify Developer Dashboard (no Client Secret needed):</p>"
+    html += "<div class='box'><strong>Builder Setup: Spotify Client ID</strong>"
+            "<p class='sub' style='font-size:.84rem;margin:6px 0 10px;'>Paste your App Client ID from the Spotify Developer Dashboard:</p>"
             "<form method='POST' action='/client-id'>"
-            "<input type='text' name='cid' placeholder='e.g. 4f9a8c...' required/>"
+            "<input type='text' name='cid' placeholder='e.g. 819446dc...' required/>"
             "<button class='btn' type='submit'>Save Client ID</button></form></div>";
   } else if (!spotify_.isAuthorized()) {
-    html += "<div class='box'><strong>Link Your Spotify Account</strong>"
-            "<p style='color:#b3b3b3;font-size:.88rem;margin:8px 0 14px;'>Tap below to authorize read-only access to your currently playing track so your Matrix displays live album art.</p>"
-            "<a class='btn' href='/login'>Connect with Spotify</a></div>";
+    html += "<a class='btn' href='/login'>Connect with Spotify &rarr;</a>";
 
-    html += "<details style='margin-top:14px;color:#b3b3b3;font-size:.85rem;'>"
-            "<summary style='cursor:pointer;'>Manual code fallback</summary>"
+    html += "<details>"
+            "<summary>Having trouble redirecting? Paste code manually</summary>"
             "<form method='POST' action='/manual-code' style='margin-top:8px;'>"
             "<input type='text' name='code' placeholder='Paste authorization code or callback URL' required/>"
-            "<button class='btn btn-sec' type='submit'>Submit Code</button></form></details>";
+            "<button class='btn btn-sec' type='submit'>Link with Code</button></form></details>";
   } else {
     const NowPlayingInfo& np = spotify_.nowPlaying();
     html += "<div class='box'>";
     if (np.trackName.length() > 0) {
-      html += "<div style='font-size:.78rem;color:#1DB954;font-weight:700;text-transform:uppercase;letter-spacing:.05em;'>"
-            + String(np.isPlaying ? "Now Playing" : "Paused") + "</div>";
-      html += "<div style='font-size:1.08rem;font-weight:700;margin-top:4px;'>" + htmlEscape(np.trackName) + "</div>";
+      html += "<div style='display:flex;align-items:center;font-size:.76rem;color:#5ef092;font-weight:800;text-transform:uppercase;letter-spacing:.06em;'>";
+      if (np.isPlaying) {
+        html += "<span class='eq'><span></span><span></span><span></span></span>Now Playing";
+      } else {
+        html += "Paused";
+      }
+      html += "</div>";
+      html += "<div style='font-size:1.12rem;font-weight:800;margin-top:6px;'>" + htmlEscape(np.trackName) + "</div>";
       if (np.artistName.length() > 0) {
-        html += "<div style='color:#b3b3b3;font-size:.92rem;margin-top:2px;'>" + htmlEscape(np.artistName) + "</div>";
+        html += "<div style='color:#b8bfcc;font-size:.93rem;margin-top:3px;'>" + htmlEscape(np.artistName) + "</div>";
       }
       if (np.spotifyUrl.length() > 0) {
         html += "<a href='" + htmlEscape(np.spotifyUrl) + "' target='_blank' rel='noopener' "
-                "style='display:inline-block;margin-top:10px;color:#1DB954;font-size:.86rem;font-weight:600;text-decoration:none;'>"
-                "Open in Spotify &rarr;</a>";
+                "style='display:inline-block;margin-top:11px;color:#5ef092;font-size:.86rem;font-weight:700;text-decoration:none;'>"
+                "Listen on Spotify &nearr;</a>";
       }
     } else {
-      html += "<div style='color:#b3b3b3;font-size:.92rem;'>Spotify linked! Start playing music on any device to display cover art.</div>";
+      html += "<div style='text-align:center;padding:4px 0;color:#c7ccd6;font-size:.92rem;'>"
+              "&#127911; Ready &amp; waiting! Hit <strong>Play</strong> in your Spotify app on any device.</div>";
     }
     html += "</div>";
   }
 
-  // Brightness control
-  html += "<div class='box'><form method='POST' action='/brightness'>"
-          "<label style='font-size:.88rem;font-weight:600;'>LED Brightness (" + String(display_.getBrightness()) + " / 240)</label>"
-          "<input type='range' name='val' min='" + String(DisplayConfig::MIN_BRIGHTNESS) + "' max='" + String(DisplayConfig::MAX_BRIGHTNESS) + "' value='" + String(display_.getBrightness()) + "' onchange='this.form.submit()'/>"
-          "<div style='color:#888;font-size:.78rem;margin-top:4px;'>Tip: You can also press the UP / DOWN buttons on the left edge of the MatrixPortal.</div>"
-          "</form></div>";
+  // Smooth live AJAX brightness slider (no jarring full-page reload!)
+  int pct = map(display_.getBrightness(), DisplayConfig::MIN_BRIGHTNESS, DisplayConfig::MAX_BRIGHTNESS, 10, 100);
+  html += "<div class='box'>"
+          "<div style='display:flex;justify-content:space-between;align-items:center;font-size:.88rem;font-weight:700;'>"
+          "<span>&#9728;&#65039; Display Brightness</span>"
+          "<span id='bpct' style='color:#5ef092;'>" + String(pct) + "%</span></div>"
+          "<input id='bslider' type='range' min='" + String(DisplayConfig::MIN_BRIGHTNESS) + "' max='" + String(DisplayConfig::MAX_BRIGHTNESS) + "' value='" + String(display_.getBrightness()) + "' "
+          "oninput=\"var p=Math.round((this.value-20)*90/220+10);document.getElementById('bpct').textContent=p+'%';\" "
+          "onchange=\"fetch('/brightness',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:'val='+this.value});\"/>"
+          "<div style='color:#8c94a4;font-size:.77rem;margin-top:6px;'>You can also tap the physical <strong>UP / DOWN</strong> buttons on the left side of the frame.</div>"
+          "</div>";
 
+  html += "<details><summary>&#9881;&#65039; Account &amp; Wi-Fi Settings</summary>";
   if (spotify_.isAuthorized()) {
-    html += "<form method='POST' action='/logout'><button class='btn btn-sec' type='submit'>Switch / Disconnect Spotify Account</button></form>";
+    html += "<form method='POST' action='/logout'><button class='btn btn-sec' type='submit'>Switch Spotify Profile</button></form>";
   }
-  html += "<form method='POST' action='/reset-wifi' onsubmit=\"return confirm('Forget current Wi-Fi network and reboot into setup hotspot?');\">"
-          "<button class='btn btn-danger' type='submit'>Change Wi-Fi Network</button></form>";
+  html += "<form method='POST' action='/reset-wifi' onsubmit=\"return confirm('Forget current Wi-Fi network and reopen setup hotspot?');\">"
+          "<button class='btn btn-danger' type='submit'>Change Wi-Fi Network</button></form>"
+          "</details>";
 
-  // Spotify Design Guidelines Attribution
+  // Official Spotify Design Guidelines Attribution
   html += "<div class='attr'>"
-          "<svg width='20' height='20' viewBox='0 0 168 168' fill='#1DB954' aria-hidden='true'>"
+          "<svg width='18' height='18' viewBox='0 0 168 168' fill='#1ED760' aria-hidden='true'>"
           "<path d='M83.996.277C37.747.277.253 37.77.253 84.019c0 46.251 37.494 83.741 83.743 83.741 46.254 0 83.744-37.49 83.744-83.741 0-46.246-37.49-83.738-83.745-83.738l.001-.004zm38.404 120.78a5.217 5.217 0 01-7.18 1.73c-19.662-12.01-44.414-14.73-73.564-8.07a5.222 5.222 0 01-6.249-3.93 5.213 5.213 0 013.926-6.25c31.9-7.291 59.263-4.15 81.337 9.34 2.46 1.51 3.24 4.72 1.73 7.18zm10.25-22.805c-1.89 3.075-5.91 4.045-8.98 2.155-22.51-13.839-56.823-17.846-83.448-9.764-3.453 1.043-7.1-.903-8.148-4.35a6.538 6.538 0 014.354-8.143c30.413-9.228 68.222-4.758 94.072 11.127 3.07 1.89 4.04 5.91 2.15 8.976v-.001zm.88-23.744c-26.99-16.031-71.52-17.505-97.289-9.684-4.138 1.255-8.514-1.081-9.768-5.219a7.835 7.835 0 015.221-9.771c29.581-8.98 78.756-7.245 109.83 11.202a7.823 7.823 0 012.74 10.733c-2.2 3.722-7.02 4.949-10.73 2.739z'/>"
           "</svg>"
-          "<span>Metadata &amp; artwork powered by <strong>Spotify</strong></span>"
+          "<span>Artwork &amp; metadata powered by <strong>Spotify</strong></span>"
           "</div>";
 
   html += "</div></body></html>";
@@ -432,7 +505,7 @@ void PortalServer::handleCallback() {
     return;
   }
 
-  display_.showStatusMessage("SPOTIFY", "Linking...", nullptr, 0x1DB9);
+  display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
 
   if (spotify_.exchangeAuthCode(code, state, true, err)) {
     if (onAuthSuccess_) onAuthSuccess_();
@@ -482,8 +555,7 @@ void PortalServer::handleBrightness() {
   prefs_.putUChar("brightness", clamped);
   display_.showBrightnessOverlay(clamped);
 
-  server_.sendHeader("Location", "/");
-  server_.send(302, "text/plain", "");
+  server_.send(200, "application/json", "{\"ok\":true}");
 }
 
 void PortalServer::handleResume() {
@@ -502,7 +574,7 @@ void PortalServer::handleLogout() {
 }
 
 void PortalServer::handleResetWifi() {
-  server_.send(200, "text/plain", "Resetting Wi-Fi and rebooting into SpotifyMatrix-Setup hotspot...");
+  server_.send(200, "text/plain", "Resetting Wi-Fi and reopening SpotifyMatrix-Setup hotspot...");
   delay(400);
   wipeWifiAndReboot();
 }
