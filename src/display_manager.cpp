@@ -578,7 +578,7 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(63, 63, mint);
 
   // Personal greeting with bottom-right waving pet companion
-  drawCenteredText("Hi", 13, blush);
+  drawCenteredText("Hi,", 13, blush);
   drawCenteredText(DisplayConfig::GREETING_NAME, 25, mint);
 
   animMode_ = AnimMode::BOOT_WAVE;

@@ -203,9 +203,14 @@ void setup() {
   checkFactoryResetOnBoot();
 
   g_display.showBootSplash();
-  // Only after a real power-up. The frame restarts itself to recover (e.g. Wi-Fi retry after a
-  // power cut); waiting for a button there would leave it stuck on the splash.
-  if (esp_reset_reason() == ESP_RST_POWERON) {
+  // Wait for a button on every start except the frame's own restarts (Wi-Fi retry after a power
+  // cut, crash recovery): waiting there would leave it stuck on the splash. Plugging in can report
+  // as power-on, brown-out or USB reset depending on the supply, so don't rely on POWERON alone.
+  const esp_reset_reason_t why = esp_reset_reason();
+  Serial.printf("[Boot] Reset reason %d\n", static_cast<int>(why));
+  const bool selfRestart = why == ESP_RST_SW || why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
+                           why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
+  if (!selfRestart) {
     waitForButtonOnSplash();
   } else {
     delay(2350);
