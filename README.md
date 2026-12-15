@@ -4,7 +4,9 @@ Custom ESP32-S3 firmware for driving a **64x64 HUB75 RGB LED matrix** with an **
 
 ## Features
 - **Zero Backend / No Client Secret:** Uses OAuth 2.0 **Authorization Code with PKCE (`S256`)** directly on the ESP32-S3.
-- **Gift-Ready Captive Wi-Fi Portal:** Starts a `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home.
+- **Gift-Ready Captive Wi-Fi Portal:** Starts a password-protected `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home. The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code. The hotspot stays up while the frame tests your home Wi-Fi password, so a typo shows an error right on your phone.
+- **Self-Healing Wi-Fi:** If the saved network isn't reachable (e.g. the router is still booting after a power cut), the frame keeps retrying it. After 5 minutes offline it reopens the setup hotspot so a changed router password can be fixed without a factory reset.
+- **Local Page Protection:** Settings changes on `http://<matrix-ip>/` are only accepted from that page itself, so other websites can't reset the frame's Wi-Fi.
 - **On-Matrix Scannable QR Code:** Displays a glare-tuned 29x29 QR code on the 64x64 LEDs so each recipient links their own Spotify account from their phone in seconds.
 - **Spotify Personal Tier Compliant:**
   - Uses only `GET /v1/me/player/currently-playing` with least-privilege scope `user-read-currently-playing`.
@@ -52,7 +54,8 @@ pio run --target upload
 
 ## Gift Card Instructions (What to Include in the Box!)
 
-1. **Plug in** the power supply. The screen will say **`WIFI SETUP — Join WiFi: SpotifyMatrix`**.
-2. On your phone, join the **`SpotifyMatrix-Setup`** Wi-Fi network and select your home Wi-Fi.
+1. **Plug in** the power supply. The screen will say **`Join WiFi`** with a password, then switch to a QR code.
+2. On your phone, scan the QR code with your camera to join **`SpotifyMatrix-Setup`** (or join it from Wi-Fi settings using the password on the screen). Pick your home Wi-Fi on the page that opens and enter its password. If the page doesn't open by itself, go to `http://192.168.4.1`.
 3. Once connected, a **QR code** appears on the LED panel—scan it with your phone camera and tap **Connect with Spotify**!
-4. Press the **UP / DOWN** buttons on the left edge anytime to adjust brightness. When you pause music for 3 minutes, the display automatically goes to sleep and wakes up the moment you press Play.
+4. If your Wi-Fi password ever changes, the frame reopens `SpotifyMatrix-Setup` after about 5 minutes offline. Join it again the same way and enter the new password.
+5. Press the **UP / DOWN** buttons on the left edge anytime to adjust brightness. When you pause music for 3 minutes, the display automatically goes to sleep and wakes up the moment you press Play.

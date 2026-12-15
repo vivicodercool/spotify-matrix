@@ -19,6 +19,8 @@ public:
   String localIpString() const;
   String localSetupUrl() const;
   void wipeWifiAndReboot();
+  // Wi-Fi has been down a long time: reopen the setup hotspot while still retrying the saved network.
+  bool recoverLostWifi();
 
 private:
   DisplayManager& display_;
@@ -30,6 +32,10 @@ private:
 
   bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
   void configureStaRadio();
+  String setupHotspotPassword();
+  bool isLocalHost(const String& host) const;
+  bool isTrustedRequest();
+  bool rejectIfUntrusted();
   bool runCaptiveWifiSetup(const String& savedSsid, const String& savedPass);
 
   void handleRoot();

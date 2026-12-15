@@ -617,12 +617,35 @@ void DisplayManager::drawWifiArcsFrame(uint8_t step) {
   matrix_->drawPixel(42, 8, c3);
 }
 
-void DisplayManager::showWifiSetupScreen(const char* apSsid) {
+void DisplayManager::showWifiSetupScreen(const char* apSsid, const char* apPass, bool showJoinQr) {
   lock();
   if (!matrix_) { unlock(); return; }
   sleeping_ = false;
   matrix_->setBrightness8(brightness_);
   matrix_->fillScreen(0);
+
+  if (showJoinQr) {
+    // Standard Wi-Fi QR: phone cameras offer "Join SpotifyMatrix-Setup" with the password filled in.
+    // SSID and password contain no characters that need escaping (; , : \ ").
+    animMode_ = AnimMode::NONE;
+    String payload = String("WIFI:T:WPA;S:") + apSsid + ";P:" + apPass + ";;";
+    QRCode qrcode;
+    uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
+    qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, payload.c_str());
+
+    matrix_->fillScreen(matrix_->color565(155, 155, 155));
+    const int scale = 2;
+    const int offset = (64 - (qrcode.size * scale)) / 2;
+    for (uint8_t y = 0; y < qrcode.size; ++y) {
+      for (uint8_t x = 0; x < qrcode.size; ++x) {
+        if (qrcode_getModule(&qrcode, x, y)) {
+          matrix_->fillRect(offset + x * scale, offset + y * scale, scale, scale, 0);
+        }
+      }
+    }
+    unlock();
+    return;
+  }
 
   uint16_t border = matrix_->color565(22, 70, 40);
   uint16_t mint   = matrix_->color565(30, 215, 96);
@@ -637,12 +660,11 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid) {
   drawWifiArcsFrame(animStep_);
 
   drawCenteredText("Join WiFi", 21, muted);
-  drawCenteredText("Spotify", 32, cream);
-  drawCenteredText("Matrix", 41, cream);
-  matrix_->setCursor(0, 52);
-  matrix_->setTextColor(mint);
+  drawCenteredText("Password", 32, cream);
+  drawCenteredText(apPass, 43, mint);
+  matrix_->setCursor(0, 53);
+  matrix_->setTextColor(muted);
   matrix_->print("192.168.4.1");
-  (void)apSsid;
   unlock();
 }
 

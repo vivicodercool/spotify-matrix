@@ -270,8 +270,11 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   delay(100);
   configureStaRadio();
   WiFi.setAutoReconnect(false);
+  // WPA2 so the home Wi-Fi password isn't sent in the clear. Generated after the radio is on,
+  // so esp_random() draws from the hardware RNG.
+  const String apPass = setupHotspotPassword();
   WiFi.softAPConfig(apIp, apIp, subnet);
-  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID);
+  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID, apPass.c_str());
   delay(150);
   Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
                 PortalConfig::AP_SSID,
@@ -283,7 +286,10 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   dns.setErrorReplyCode(DNSReplyCode::NoError);
   dns.start(53, "*", apIp);
 
-  display_.showWifiSetupScreen(PortalConfig::AP_SSID);
+  // The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code
+  bool showingJoinQr = false;
+  uint32_t lastScreenFlipMs = millis();
+  display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
 
   WebServer apServer(80);
 
@@ -553,6 +559,8 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
           const char* shortReason = (reason == WIFI_REASON_NO_AP_FOUND) ? "5GHz only?" : "Check pass";
           display_.showStatusMessage("OOPS!", shortReason, "Try again", 0xF800);
           restoreScreenAtMs = now + kOopsDisplayMs;
+          if (restoreScreenAtMs == 0) restoreScreenAtMs = 1; // 0 means "nothing pending"
+
         }
       }
     }
@@ -563,7 +571,16 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
 
     if (restoreScreenAtMs != 0 && static_cast<int32_t>(now - restoreScreenAtMs) >= 0) {
       restoreScreenAtMs = 0;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID);
+      showingJoinQr = false;
+      lastScreenFlipMs = now;
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+    }
+
+    if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
+        now - lastScreenFlipMs >= PortalConfig::SETUP_SCREEN_FLIP_MS) {
+      showingJoinQr = !showingJoinQr;
+      lastScreenFlipMs = now;
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
     }
 
     // Saved network exists but wasn't reachable at boot (often the router is still starting
@@ -593,6 +610,87 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   return true;
 }
 
+String PortalServer::setupHotspotPassword() {
+  String pass = prefs_.getString("ap_pass", "");
+  if (pass.length() == 8) return pass;
+
+  // No 0/O, 1/l/I so it is easy to read off the LEDs and type on a phone
+  static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+  pass = "";
+  for (int i = 0; i < 8; ++i) {
+    pass += kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
+  }
+  prefs_.putString("ap_pass", pass); // Kept across "Change Wi-Fi"; a factory reset makes a new one
+  return pass;
+}
+
+bool PortalServer::recoverLostWifi() {
+  Serial.println("[WiFi] Offline too long; reopening setup hotspot while retrying saved network");
+  server_.stop(); // The setup portal needs port 80
+  MDNS.end();
+
+  String savedSsid = prefs_.getString("wifi_ssid", "");
+  String savedPass = prefs_.getString("wifi_pass", "");
+  bool ok = runCaptiveWifiSetup(savedSsid, savedPass);
+
+  if (MDNS.begin(PortalConfig::MDNS_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+  }
+  server_.begin();
+  return ok;
+}
+
+namespace {
+  // "http://Host:80/path" -> "host"
+  String hostPart(String v) {
+    int scheme = v.indexOf("://");
+    if (scheme >= 0) v = v.substring(scheme + 3);
+    int slash = v.indexOf('/');
+    if (slash >= 0) v = v.substring(0, slash);
+    int colon = v.indexOf(':');
+    if (colon >= 0) v = v.substring(0, colon);
+    v.toLowerCase();
+    return v;
+  }
+}
+
+bool PortalServer::isLocalHost(const String& host) const {
+  if (host.isEmpty()) return false;
+  if (host == localIpString()) return true;
+  // Names the router's DNS may give the frame (from its DHCP hostname). A fixed list, not a
+  // "spotifymatrix.*" wildcard, so a rebinding domain like spotifymatrix.evil.com is refused.
+  static const char* kSuffixes[] = {"", ".local", ".lan", ".home", ".localdomain", ".home.arpa", ".internal"};
+  String mdns = String(PortalConfig::MDNS_HOSTNAME);
+  for (const char* suffix : kSuffixes) {
+    if (host == mdns + suffix) return true;
+  }
+  return false;
+}
+
+// Rejects state-changing requests that a web page on another site could send to the frame
+// (cross-site form posts) and requests that reach it through a hostile DNS name (rebinding).
+bool PortalServer::isTrustedRequest() {
+  if (!isLocalHost(hostPart(server_.hostHeader()))) return false;
+
+  String origin = server_.header("Origin");
+  if (origin.length() > 0) {
+    return origin != "null" && isLocalHost(hostPart(origin));
+  }
+  String referer = server_.header("Referer");
+  if (referer.length() > 0) {
+    return isLocalHost(hostPart(referer));
+  }
+  return true; // Non-browser clients send neither header and can't be driven cross-site
+}
+
+bool PortalServer::rejectIfUntrusted() {
+  if (isTrustedRequest()) return false;
+  Serial.printf("[HTTP] Blocked %s (Host=%s Origin=%s)\n", server_.uri().c_str(),
+                server_.hostHeader().c_str(), server_.header("Origin").c_str());
+  server_.send(403, "text/plain", "Forbidden");
+  return true;
+}
+
 String PortalServer::localIpString() const {
   return WiFi.localIP().toString();
 }
@@ -616,13 +714,15 @@ void PortalServer::beginHttpServer(std::function<void()> onAuthSuccess) {
   server_.on("/", HTTP_GET, [this]() { handleRoot(); });
   server_.on("/login", HTTP_GET, [this]() { handleLogin(); });
   server_.on("/callback", HTTP_GET, [this]() { handleCallback(); });
-  server_.on("/manual-code", HTTP_POST, [this]() { handleManualCode(); });
-  server_.on("/client-id", HTTP_POST, [this]() { handleSetClientId(); });
-  server_.on("/brightness", HTTP_POST, [this]() { handleBrightness(); });
-  server_.on("/resume", HTTP_POST, [this]() { handleResume(); });
-  server_.on("/logout", HTTP_POST, [this]() { handleLogout(); });
-  server_.on("/reset-wifi", HTTP_POST, [this]() { handleResetWifi(); });
+  server_.on("/manual-code", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleManualCode(); });
+  server_.on("/client-id", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleSetClientId(); });
+  server_.on("/brightness", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleBrightness(); });
+  server_.on("/resume", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleResume(); });
+  server_.on("/logout", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleLogout(); });
+  server_.on("/reset-wifi", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleResetWifi(); });
 
+  static const char* kHeaders[] = {"Origin", "Referer"};
+  server_.collectHeaders(kHeaders, 2);
   server_.begin();
 }
 
