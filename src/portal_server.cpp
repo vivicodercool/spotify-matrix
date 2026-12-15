@@ -8,6 +8,24 @@
 #include <vector>
 
 namespace {
+  volatile uint8_t g_lastDisconnectReason = 0;
+
+  const char* disconnectReasonToText(uint8_t reason) {
+    switch (reason) {
+      case 2:
+      case 15:
+      case 202:
+      case 204:
+        return "Incorrect Wi-Fi password (handshake failed).";
+      case 201:
+        return "Network not found on 2.4 GHz (check if it is 5 GHz-only).";
+      case 203:
+        return "Router rejected association (check MAC filter or Enterprise auth).";
+      default:
+        return "Connection timed out (check password and 2.4 GHz band).";
+    }
+  }
+
   struct ScannedNet {
     String ssid;
     int32_t rssi;
@@ -120,22 +138,56 @@ PortalServer::PortalServer(DisplayManager& display, SpotifyClient& spotify, Pref
 bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs) {
   if (ssid.isEmpty()) return false;
 
-  WiFi.softAPdisconnect(true);
+  g_lastDisconnectReason = 0;
+
+  // Cleanly reset ESP32-S3 radio state machine when transitioning out of SoftAP mode
+  WiFi.persistent(false);
+  WiFi.softAPdisconnect(false);
+  WiFi.disconnect(true, false);
+  WiFi.mode(WIFI_OFF);
+  delay(500);
+
   WiFi.mode(WIFI_STA);
+  WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL); // Picks strongest node on mesh Wi-Fi (Eero/Nest/Orbi)
   WiFi.setAutoReconnect(true);
-  WiFi.begin(ssid.c_str(), pass.c_str());
+  delay(200);
+
+  Serial.printf("[WiFi] Connecting to SSID '%s' (pass len=%u)...\n", ssid.c_str(), pass.length());
+  if (pass.isEmpty()) {
+    WiFi.begin(ssid.c_str());
+  } else {
+    WiFi.begin(ssid.c_str(), pass.c_str());
+  }
+  WiFi.setTxPower(WIFI_POWER_19_5dBm);
 
   uint32_t start = millis();
   while (millis() - start < timeoutMs) {
+    display_.tick();
     if (WiFi.status() == WL_CONNECTED) {
+      Serial.printf("[WiFi] Connected! IP: %s\n", WiFi.localIP().toString().c_str());
       return true;
     }
     delay(150);
   }
+  Serial.printf("[WiFi] Failed to connect (status=%d, reason=%u)\n",
+                static_cast<int>(WiFi.status()),
+                static_cast<unsigned>(g_lastDisconnectReason));
   return (WiFi.status() == WL_CONNECTED);
 }
 
 bool PortalServer::connectWifi(bool forceCaptivePortal) {
+  static bool eventRegistered = false;
+  if (!eventRegistered) {
+    eventRegistered = true;
+    WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+      if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+        g_lastDisconnectReason = info.wifi_sta_disconnected.reason;
+      }
+    });
+  }
+
   String savedSsid = prefs_.getString("wifi_ssid", "");
   String savedPass = prefs_.getString("wifi_pass", "");
 
@@ -226,7 +278,7 @@ bool PortalServer::runCaptiveWifiSetup() {
                 "No 2.4 GHz networks popped up yet—type your Wi-Fi name below or tap Refresh.</div>";
       }
 
-      page += "<form method='POST' action='/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Joining Wi-Fi...';b.style.opacity='.75';\">"
+      page += "<form method='POST' action='http://192.168.4.1/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Joining Wi-Fi...';b.style.opacity='.75';\">"
               "<label class='fl' for='ssid'>Wi-Fi Network</label>"
               "<input id='ssid' name='ssid' type='text' placeholder='Tap a network above or type name' required autocapitalize='none' autocorrect='off'/>"
               "<label class='fl' for='pass'>Password</label>"
@@ -234,7 +286,7 @@ bool PortalServer::runCaptiveWifiSetup() {
               "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
               "<button id='sbtn' class='btn' type='submit'>Connect &amp; Continue &rarr;</button>"
               "</form>"
-              "<a class='link-muted' href='/rescan'>&#8635; Refresh Wi-Fi List</a>"
+              "<a class='link-muted' href='http://192.168.4.1/rescan'>&#8635; Refresh Wi-Fi List</a>"
               "<script>"
               "function pickNet(el){"
               "document.querySelectorAll('.net').forEach(function(n){n.classList.remove('sel');});"
@@ -249,6 +301,12 @@ bool PortalServer::runCaptiveWifiSetup() {
     };
 
     apServer.on("/", HTTP_GET, sendSetupPage);
+    apServer.on("/hotspot-detect.html", HTTP_GET, sendSetupPage);
+    apServer.on("/library/test/success.html", HTTP_GET, sendSetupPage);
+    apServer.on("/generate_204", HTTP_GET, sendSetupPage);
+    apServer.on("/gen_204", HTTP_GET, sendSetupPage);
+    apServer.on("/ncsi.txt", HTTP_GET, sendSetupPage);
+    apServer.on("/connecttest.txt", HTTP_GET, sendSetupPage);
 
     apServer.on("/rescan", HTTP_GET, [&]() {
       String rescanHtml =
@@ -290,8 +348,12 @@ bool PortalServer::runCaptiveWifiSetup() {
     });
 
     apServer.onNotFound([&]() {
-      apServer.sendHeader("Location", "http://192.168.4.1/");
-      apServer.send(302, "text/plain", "");
+      // Ignore favicon requests; serve setup page directly so iOS/Android CNA always pops open
+      if (apServer.uri().endsWith(".ico")) {
+        apServer.send(204, "text/plain", "");
+        return;
+      }
+      sendSetupPage();
     });
 
     apServer.begin();
@@ -305,7 +367,7 @@ bool PortalServer::runCaptiveWifiSetup() {
 
     apServer.stop();
     dns.stop();
-    WiFi.softAPdisconnect(true);
+    WiFi.softAPdisconnect(false);
     delay(150);
 
     if (requestedRescan) {
@@ -313,14 +375,15 @@ bool PortalServer::runCaptiveWifiSetup() {
     }
 
     display_.showStatusMessage("WIFI", "Joining...", submittedSsid.c_str(), 0x1DB9);
-    if (tryConnectSta(submittedSsid, submittedPass, 16000)) {
+    if (tryConnectSta(submittedSsid, submittedPass, 20000)) {
       prefs_.putString("wifi_ssid", submittedSsid);
       prefs_.putString("wifi_pass", submittedPass);
       return true;
     }
 
-    display_.showStatusMessage("OOPS!", "Check WiFi", "password", 0xF800);
-    errorBanner = "Couldn't join \"" + submittedSsid + "\". Double-check the password (and make sure it's a 2.4 GHz network).";
+    const char* shortReason = (g_lastDisconnectReason == 201) ? "5GHz only?" : "Check pass";
+    display_.showStatusMessage("OOPS!", shortReason, "Try again", 0xF800);
+    errorBanner = "Couldn't join \"" + submittedSsid + "\": " + String(disconnectReasonToText(g_lastDisconnectReason));
     delay(2000);
   }
 }
