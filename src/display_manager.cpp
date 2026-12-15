@@ -807,11 +807,17 @@ void DisplayManager::showStatusMessage(const char* title, const char* line1, con
   uint16_t muted  = matrix_->color565(155, 165, 175);
 
   matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
-  drawMusicNoteSprite(29, 5, titleColor);
 
-  drawCenteredText(title, 18, titleColor);
-  if (line1) drawCenteredText(line1, 33, cream);
-  if (line2) drawCenteredText(line2, 45, muted);
+  if (title && title[0] != '\0') {
+    drawMusicNoteSprite(29, 5, titleColor);
+    drawCenteredText(title, 18, titleColor);
+    if (line1) drawCenteredText(line1, 33, cream);
+    if (line2) drawCenteredText(line2, 45, muted);
+  } else {
+    drawMusicNoteSprite(29, 8, titleColor);
+    if (line1) drawCenteredText(line1, 26, cream);
+    if (line2) drawCenteredText(line2, 38, muted);
+  }
   unlock();
 }
 

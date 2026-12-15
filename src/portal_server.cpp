@@ -436,7 +436,7 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
 }
 
 bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& savedPass) {
-  display_.showStatusMessage("HELLO!", "Finding", "Wi-Fi...", 0x1DB9);
+  display_.showStatusMessage(nullptr, "Finding", "Wi-Fi...", 0x1DB9);
   std::vector<ScannedNet> networks = scanNearby24Ghz(true);
 
   // AP+STA: the setup hotspot stays up while the frame tests a password, so the phone
