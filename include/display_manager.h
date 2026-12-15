@@ -17,7 +17,8 @@ public:
   void tick(); // Called continuously by background FreeRTOS task so animations never stutter!
 
   void showBootSplash();
-  void showWifiSetupScreen(const char* apSsid);
+  // showJoinQr=false: password text; true: scan-to-join Wi-Fi QR code
+  void showWifiSetupScreen(const char* apSsid, const char* apPass, bool showJoinQr);
   void showQrSetupScreen(const String& setupUrl, const String& ipText, bool showTextFallback = false);
   void showWaitingForMusicScreen();
   bool isShowingWaitingScreen() const { return animMode_ == AnimMode::WAITING_VINYL; }

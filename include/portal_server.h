@@ -17,8 +17,11 @@ public:
   void handleClient();
 
   String localIpString() const;
-  String localSetupUrl() const;
+  String localSetupUrl() const;   // companion page (long-press QR)
+  String localLoginUrl() const;   // setup QR: straight to Spotify sign-in
   void wipeWifiAndReboot();
+  // Wi-Fi has been down a long time: reopen the setup hotspot while still retrying the saved network.
+  bool recoverLostWifi();
 
 private:
   DisplayManager& display_;
@@ -29,7 +32,12 @@ private:
   uint32_t authQueuedAtMs_ = 0;
 
   bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
-  bool runCaptiveWifiSetup();
+  void configureStaRadio();
+  String setupHotspotPassword();
+  bool isLocalHost(const String& host) const;
+  bool isTrustedRequest();
+  bool rejectIfUntrusted();
+  bool runCaptiveWifiSetup(const String& savedSsid, const String& savedPass);
 
   void handleRoot();
   void handleLogin();

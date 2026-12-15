@@ -26,6 +26,7 @@ namespace {
   bool g_prevUpPressed   = false;
   bool g_prevDownPressed = false;
   uint32_t g_lastWifiCheckMs = 0;
+  uint32_t g_wifiLostSinceMs = 0; // 0 while connected
 
   void checkFactoryResetOnBoot() {
     if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) {
@@ -47,7 +48,20 @@ namespace {
   void enterQrSetupView() {
     g_showingQrScreen = true;
     g_waitingForFirstSong = false;
-    g_display.showQrSetupScreen(g_portal.localSetupUrl(), g_portal.localIpString(), g_qrTextFallback);
+    g_display.showQrSetupScreen(g_portal.localLoginUrl(), g_portal.localIpString(), g_qrTextFallback);
+  }
+
+  // Back to whatever the frame should be showing after the Wi-Fi setup portal took over the screen
+  void restoreMainView() {
+    g_tempQrActive = false;
+    if (!g_spotify.isAuthorized() || !g_spotify.isClientIdConfigured()) {
+      enterQrSetupView();
+    } else {
+      g_showingQrScreen = false;
+      g_waitingForFirstSong = true;
+      g_display.showWaitingForMusicScreen();
+      g_spotify.forceImmediatePoll();
+    }
   }
 
   void dismissTempQrView() {
@@ -189,8 +203,21 @@ void loop() {
   if (millis() - g_lastWifiCheckMs > 15000) {
     g_lastWifiCheckMs = millis();
     if (WiFi.status() != WL_CONNECTED) {
+      if (g_wifiLostSinceMs == 0) g_wifiLostSinceMs = millis();
       WiFi.reconnect();
+    } else {
+      g_wifiLostSinceMs = 0;
     }
+  }
+
+  // Still offline after several minutes (router password changed, frame moved, long outage):
+  // reopen the setup hotspot so it can be fixed without a factory reset. The portal keeps
+  // retrying the saved network, so a router that comes back is picked up automatically.
+  if (g_wifiLostSinceMs != 0 && millis() - g_wifiLostSinceMs >= PortalConfig::WIFI_LOST_PORTAL_AFTER_MS) {
+    g_wifiLostSinceMs = 0;
+    g_portal.recoverLostWifi();
+    restoreMainView();
+    return;
   }
 
   if (g_spotify.isAuthExchangePending()) {
@@ -270,7 +297,8 @@ void loop() {
         break;
 
       case PollResult::FORBIDDEN_403:
-        g_display.showStatusMessage("403 AUTH", "Open IP:", g_portal.localIpString().c_str(), 0xF800);
+        // Almost always: this Spotify account isn't on the app's User Management allowlist
+        g_display.showStatusMessage("ALMOST!", "Ask", DisplayConfig::BUILDER_NAME, 0xFD20);
         break;
 
       case PollResult::QUOTA_HALTED_429:

@@ -4,7 +4,9 @@ Custom ESP32-S3 firmware for driving a **64x64 HUB75 RGB LED matrix** with an **
 
 ## Features
 - **Zero Backend / No Client Secret:** Uses OAuth 2.0 **Authorization Code with PKCE (`S256`)** directly on the ESP32-S3.
-- **Gift-Ready Captive Wi-Fi Portal:** Starts a `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home.
+- **Gift-Ready Captive Wi-Fi Portal:** Starts a password-protected `SpotifyMatrix-Setup` Wi-Fi hotspot on first boot at any home. The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code. The hotspot stays up while the frame tests your home Wi-Fi password, so a typo shows an error right on your phone.
+- **Self-Healing Wi-Fi:** If the saved network isn't reachable (e.g. the router is still booting after a power cut), the frame keeps retrying it. After 5 minutes offline it reopens the setup hotspot so a changed router password can be fixed without a factory reset.
+- **Local Page Protection:** Settings changes on `http://<matrix-ip>/` are only accepted from that page itself, so other websites can't reset the frame's Wi-Fi.
 - **On-Matrix Scannable QR Code:** Displays a glare-tuned 29x29 QR code on the 64x64 LEDs so each recipient links their own Spotify account from their phone in seconds.
 - **Spotify Personal Tier Compliant:**
   - Uses only `GET /v1/me/player/currently-playing` with least-privilege scope `user-read-currently-playing`.
@@ -26,8 +28,8 @@ Custom ESP32-S3 firmware for driving a **64x64 HUB75 RGB LED matrix** with an **
    ```text
    https://vivicodercool.github.io/spotify-matrix/callback.html
    ```
-3. Under **Settings → User Management**, add your **sister's** and **brother's** full names and Spotify account emails (Personal tier supports up to 5 allowlisted users; recipients do *not* need Spotify Premium).
-4. Copy your **Client ID** into `include/secrets.h` (git-ignored):
+3. Under **Settings → User Management**, add your **sister's** and **brother's** full names and Spotify account emails (Personal tier supports up to 5 allowlisted users; recipients do *not* need Spotify Premium). Ask each of them for the email shown under **Spotify → Account → Edit profile**: people often signed up with an old address or with Facebook/Apple, and a mismatch shows up on the frame as **ALMOST! Ask Vivian**.
+4. Copy your **Client ID** into `include/secrets.h` (git-ignored). The build fails if it's still the placeholder:
    ```cpp
    #define SPOTIFY_CLIENT_ID "paste_your_client_id_here"
    #define SPOTIFY_REDIRECT_URI "https://vivicodercool.github.io/spotify-matrix/callback.html"
@@ -52,7 +54,18 @@ pio run --target upload
 
 ## Gift Card Instructions (What to Include in the Box!)
 
-1. **Plug in** the power supply. The screen will say **`WIFI SETUP — Join WiFi: SpotifyMatrix`**.
-2. On your phone, join the **`SpotifyMatrix-Setup`** Wi-Fi network and select your home Wi-Fi.
-3. Once connected, a **QR code** appears on the LED panel—scan it with your phone camera and tap **Connect with Spotify**!
-4. Press the **UP / DOWN** buttons on the left edge anytime to adjust brightness. When you pause music for 3 minutes, the display automatically goes to sleep and wakes up the moment you press Play.
+**You'll need:** your phone, your home Wi-Fi password (2.4 GHz network), and the email you sign in to Spotify with. Takes about 3 minutes.
+
+1. **Plug in** the frame. After a few seconds it shows a **QR code**, then the Wi-Fi password, taking turns.
+2. **Connect it to Wi-Fi.** Scan the QR code with your phone camera and tap **Join** (or join the **`SpotifyMatrix-Setup`** Wi-Fi in Settings using the password on the screen). A setup page opens: pick your home Wi-Fi and enter its password.
+   - No page? On Android, tap the **"Sign in to Wi-Fi network"** notification. Otherwise, open a browser and go to `http://192.168.4.1`.
+   - Wrong password? The page tells you right away, so you can just try again.
+3. **Get your phone back on your home Wi-Fi.** When the page says *Connected!*, check your phone has rejoined your normal Wi-Fi (not mobile data or a guest network).
+4. **Link Spotify.** A new QR code appears on the frame. Scan it and sign in to Spotify **with the email you gave me**.
+5. **Play a song** on Spotify. The album cover shows up on the frame in a second or two.
+
+**Good to know**
+- If the frame says **ALMOST! Ask Vivian**, your Spotify email isn't on the frame's list yet. Text me the email you sign in to Spotify with.
+- If your Wi-Fi password changes, the frame brings back `SpotifyMatrix-Setup` after about 5 minutes offline. Join it the same way and enter the new password.
+- **UP / DOWN** buttons on the left edge change brightness. Hold **DOWN** for 2 seconds to show a QR code for the frame's settings page.
+- After 3 minutes paused, the screen goes to sleep and wakes up when you press Play.

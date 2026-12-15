@@ -1,6 +1,7 @@
 #include "portal_server.h"
 #include "config.h"
 
+#include <ArduinoJson.h>
 #include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
@@ -8,21 +9,61 @@
 #include <vector>
 
 namespace {
+  // Updated from the Wi-Fi event task. Reason 8 (ASSOC_LEAVE) is our own disconnect() call, so it is ignored.
   volatile uint8_t g_lastDisconnectReason = 0;
+  volatile uint8_t g_disconnectCount = 0;
+
+  constexpr uint32_t kJoinAttemptTimeoutMs  = 18000; // Give up on one join test after this long
+  constexpr uint32_t kSuccessLingerMs       = 6000;  // Keep the hotspot up so the phone can see "Connected!"
+  constexpr uint32_t kSavedRetryIntervalMs  = 45000; // Retry saved Wi-Fi this often while the portal is idle
+  constexpr uint32_t kOopsDisplayMs         = 3000;
+
+  enum class FailKind : uint8_t { PASSWORD, NOT_FOUND, WEAK_SIGNAL, REJECTED, OTHER };
+
+  // ESP-IDF 4.4 wifi_err_reason_t. Auto-reconnect is off during setup, so the reason seen is
+  // the one from our own attempt rather than a later automatic retry.
+  FailKind classifyDisconnect(uint8_t reason) {
+    switch (reason) {
+      case WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT:  // 15: router never accepted the key
+      case WIFI_REASON_HANDSHAKE_TIMEOUT:       // 204
+      case WIFI_REASON_AUTH_FAIL:               // 202: also how WPA3 (SAE) reports a wrong password
+        return FailKind::PASSWORD;
+      case WIFI_REASON_NO_AP_FOUND:             // 201
+        return FailKind::NOT_FOUND;
+      case WIFI_REASON_AUTH_EXPIRE:             // 2: router stopped answering mid sign-in
+      case WIFI_REASON_BEACON_TIMEOUT:          // 200
+        return FailKind::WEAK_SIGNAL;
+      case WIFI_REASON_ASSOC_FAIL:              // 203
+      case WIFI_REASON_NOT_AUTHED:              // 6
+      case WIFI_REASON_NOT_ASSOCED:             // 7
+        return FailKind::REJECTED;
+      default:
+        return FailKind::OTHER;
+    }
+  }
 
   const char* disconnectReasonToText(uint8_t reason) {
-    switch (reason) {
-      case 2:
-      case 15:
-      case 202:
-      case 204:
-        return "Incorrect Wi-Fi password (handshake failed).";
-      case 201:
-        return "Network not found on 2.4 GHz (check if it is 5 GHz-only).";
-      case 203:
-        return "Router rejected association (check MAC filter or Enterprise auth).";
+    switch (classifyDisconnect(reason)) {
+      case FailKind::PASSWORD:
+        return "The Wi-Fi password looks wrong. Check it and try again (it's case-sensitive).";
+      case FailKind::NOT_FOUND:
+        return "Network not found on 2.4 GHz. Check the name, or whether your router only broadcasts 5 GHz.";
+      case FailKind::WEAK_SIGNAL:
+        return "The router stopped responding. Try moving the frame closer to it.";
+      case FailKind::REJECTED:
+        return "The router refused the connection. It may block new devices or need a work/school login.";
       default:
-        return "Connection timed out (check password and 2.4 GHz band).";
+        return "Couldn't connect in time. Check the password and that the network is 2.4 GHz.";
+    }
+  }
+
+  const char* disconnectReasonShort(uint8_t reason) {
+    switch (classifyDisconnect(reason)) {
+      case FailKind::PASSWORD:    return "Check pass";
+      case FailKind::NOT_FOUND:   return "5GHz only?";
+      case FailKind::WEAK_SIGNAL: return "Too far?";
+      case FailKind::REJECTED:    return "Blocked";
+      default:                    return "No luck";
     }
   }
 
@@ -32,11 +73,14 @@ namespace {
     bool open;
   };
 
-  std::vector<ScannedNet> scanNearby24Ghz() {
-    WiFi.persistent(false);
-    WiFi.mode(WIFI_STA);
-    WiFi.disconnect(false, false); // Keep STA radio powered ON for scanning!
-    delay(150);
+  // With switchToSta=false the scan runs in the current mode (AP+STA), so the setup hotspot stays up.
+  std::vector<ScannedNet> scanNearby24Ghz(bool switchToSta) {
+    if (switchToSta) {
+      WiFi.persistent(false);
+      WiFi.mode(WIFI_STA);
+      WiFi.disconnect(false, false); // Keep STA radio powered ON for scanning!
+      delay(150);
+    }
 
     int n = WiFi.scanNetworks(false, false);
     if (n <= 0) {
@@ -48,8 +92,9 @@ namespace {
     if (n > 0) {
       for (int i = 0; i < n; ++i) {
         String s = WiFi.SSID(i);
-        s.trim();
-        if (s.isEmpty()) continue;
+        String visible = s;
+        visible.trim();
+        if (visible.isEmpty()) continue; // hidden network; can still be typed in by hand
         int32_t r = WiFi.RSSI(i);
         bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
 
@@ -141,10 +186,22 @@ namespace {
 PortalServer::PortalServer(DisplayManager& display, SpotifyClient& spotify, Preferences& prefs)
   : display_(display), spotify_(spotify), prefs_(prefs) {}
 
+void PortalServer::configureStaRadio() {
+  WiFi.setHostname(PortalConfig::MDNS_HOSTNAME);
+  WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
+  WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
+  // WIFI_ALL_CHANNEL_SCAN ensures multi-AP / mesh networks (UniFi, Eero, Nest, Orbi) pick the strongest node!
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  // 15 dBm avoids ESP32-S3 PA saturation/reflection against the adjacent HUB75 matrix backplane
+  WiFi.setTxPower(WIFI_POWER_15dBm);
+}
+
 bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs) {
   if (ssid.isEmpty()) return false;
 
   g_lastDisconnectReason = 0;
+  g_disconnectCount = 0;
   WiFi.persistent(false);
 
   // Cleanly tear down any prior SoftAP or wedged STA attempt before starting fresh
@@ -159,15 +216,8 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
 
   WiFi.mode(WIFI_STA);
   delay(80);
-  WiFi.setHostname(PortalConfig::MDNS_HOSTNAME);
-  WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
-  WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
-  // WIFI_ALL_CHANNEL_SCAN ensures multi-AP / mesh networks (UniFi, Eero, Nest, Orbi) pick the strongest node!
-  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
-  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
+  configureStaRadio();
   WiFi.setAutoReconnect(true);
-  // 15 dBm avoids ESP32-S3 PA saturation/reflection against the adjacent HUB75 matrix backplane
-  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   Serial.printf("[WiFi] Connecting to SSID '%s' (pass len=%u)...\n", ssid.c_str(), pass.length());
   if (pass.isEmpty()) {
@@ -202,7 +252,11 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
     eventRegistered = true;
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
       if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
-        g_lastDisconnectReason = info.wifi_sta_disconnected.reason;
+        uint8_t reason = info.wifi_sta_disconnected.reason;
+        if (reason != WIFI_REASON_ASSOC_LEAVE) {
+          g_lastDisconnectReason = reason;
+          g_disconnectCount = g_disconnectCount + 1;
+        }
       }
     });
   }
@@ -221,7 +275,8 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
     }
   }
 
-  if (!runCaptiveWifiSetup()) {
+  // savedSsid is passed so the portal can keep retrying it (e.g. router still booting after a power cut)
+  if (!runCaptiveWifiSetup(savedSsid, savedPass)) {
     return false;
   }
 
@@ -232,193 +287,456 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
   return true;
 }
 
-bool PortalServer::runCaptiveWifiSetup() {
+bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& savedPass) {
+  display_.showStatusMessage("HELLO!", "Finding", "Wi-Fi...", 0x1DB9);
+  std::vector<ScannedNet> networks = scanNearby24Ghz(true);
+
+  // AP+STA: the setup hotspot stays up while the frame tests a password, so the phone
+  // never gets kicked off and can be told the result. The STA side is driven manually
+  // (auto-reconnect off) so a wrong password fails fast instead of looping.
+  IPAddress apIp(192, 168, 4, 1);
+  IPAddress subnet(255, 255, 255, 0);
+
+  WiFi.disconnect(false, false);
+  WiFi.mode(WIFI_OFF);
+  delay(200);
+  WiFi.mode(WIFI_AP_STA);
+  delay(100);
+  configureStaRadio();
+  WiFi.setAutoReconnect(false);
+  // WPA2 so the home Wi-Fi password isn't sent in the clear. Generated after the radio is on,
+  // so esp_random() draws from the hardware RNG.
+  const String apPass = setupHotspotPassword();
+  WiFi.softAPConfig(apIp, apIp, subnet);
+  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID, apPass.c_str());
+  delay(150);
+  Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
+                PortalConfig::AP_SSID,
+                apStarted ? 1 : 0,
+                WiFi.softAPIP().toString().c_str(),
+                static_cast<unsigned>(networks.size()));
+
+  DNSServer dns;
+  dns.setErrorReplyCode(DNSReplyCode::NoError);
+  dns.start(53, "*", apIp);
+
+  // The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code
+  bool showingJoinQr = true;
+  uint32_t lastScreenFlipMs = millis();
+  display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+
+  WebServer apServer(80);
+
+  enum class JoinState : uint8_t { IDLE, TESTING, OK, FAILED };
+  JoinState userState = JoinState::IDLE;
+  String userSsid;
+  String userPass;
+  String statusMsg;
   String errorBanner;
 
-  while (true) {
-    display_.showStatusMessage("HELLO!", "Finding", "Wi-Fi...", 0x1DB9);
-    std::vector<ScannedNet> networks = scanNearby24Ghz();
+  // One join attempt at a time, either for credentials the user just typed or for the saved network.
+  bool attemptActive = false;
+  bool attemptIsSaved = false;
+  uint32_t attemptStartMs = 0;
+  uint8_t attemptRetries = 0;
+  uint8_t attemptSeenDisconnects = 0;
+  String attemptSsid;
+  String attemptPass;
 
-    IPAddress apIp(192, 168, 4, 1);
-    IPAddress subnet(255, 255, 255, 0);
+  uint32_t okAtMs = 0;
+  uint32_t restoreScreenAtMs = 0;
+  uint32_t lastSavedTryMs = millis();
+  bool savedJoined = false;
 
+  auto beginJoin = [&]() -> bool {
     WiFi.disconnect(false, false);
-    WiFi.mode(WIFI_OFF);
-    delay(200);
-    WiFi.mode(WIFI_AP);
-    delay(100);
-    WiFi.softAPConfig(apIp, apIp, subnet);
-    bool apStarted = WiFi.softAP(PortalConfig::AP_SSID);
-    delay(150);
-    Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
-                  PortalConfig::AP_SSID,
-                  apStarted ? 1 : 0,
-                  WiFi.softAPIP().toString().c_str(),
-                  static_cast<unsigned>(networks.size()));
+    delay(50);
+    g_lastDisconnectReason = 0;
+    g_disconnectCount = 0;
+    attemptSeenDisconnects = 0;
+    wl_status_t r = attemptPass.isEmpty() ? WiFi.begin(attemptSsid.c_str())
+                                          : WiFi.begin(attemptSsid.c_str(), attemptPass.c_str());
+    WiFi.setTxPower(WIFI_POWER_15dBm);
+    return r != WL_CONNECT_FAILED; // begin() rejects bad SSID/password lengths up front
+  };
 
-    DNSServer dns;
-    dns.setErrorReplyCode(DNSReplyCode::NoError);
-    dns.start(53, "*", apIp);
+  auto startAttempt = [&](const String& ssid, const String& pass, bool isSaved) -> bool {
+    attemptSsid = ssid;
+    attemptPass = pass;
+    attemptIsSaved = isSaved;
+    attemptRetries = 0;
+    attemptStartMs = millis();
+    attemptActive = beginJoin();
+    Serial.printf("[Portal] Testing %s SSID '%s' (pass len=%u) begin=%d\n",
+                  isSaved ? "saved" : "submitted", ssid.c_str(), pass.length(), attemptActive ? 1 : 0);
+    return attemptActive;
+  };
 
-    display_.showWifiSetupScreen(PortalConfig::AP_SSID);
+  auto abortAttempt = [&]() {
+    attemptActive = false;
+    WiFi.disconnect(false, false);
+  };
 
-    WebServer apServer(80);
-    String submittedSsid;
-    String submittedPass;
-    bool gotCredentials = false;
-    bool requestedRescan = false;
+  // Returns 1 when connected, -1 when the attempt failed, 0 while still trying.
+  auto pumpAttempt = [&]() -> int {
+    if (WiFi.status() == WL_CONNECTED) return 1;
 
-    auto sendSetupPage = [&]() {
-      String page;
-      page.reserve(5600);
-      page += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
-              "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'/>"
-              "<title>Connect Wi-Fi</title><style>";
-      page += kCozyThemeCss;
-      page += "</style></head><body><div class='card'><div class='hero'>"
-              "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
-              "<h1>Connect Wi-Fi</h1>"
-              "</div>";
-
-      if (!errorBanner.isEmpty()) {
-        page += "<div class='err'>" + htmlEscape(errorBanner) + "</div>";
+    uint8_t seen = g_disconnectCount;
+    if (seen != attemptSeenDisconnects) {
+      attemptSeenDisconnects = seen;
+      // One automatic retry covers a transient handshake timeout; a second failure is the answer.
+      if (attemptRetries < 1) {
+        attemptRetries++;
+        Serial.printf("[Portal] Join failed (reason=%u), retrying once\n", static_cast<unsigned>(g_lastDisconnectReason));
+        uint8_t keepReason = g_lastDisconnectReason;
+        if (!beginJoin()) return -1;
+        g_lastDisconnectReason = keepReason;
+        return 0;
       }
+      return -1;
+    }
 
-      if (!networks.empty()) {
-        page += "<div class='netlist'>";
-        for (size_t i = 0; i < networks.size(); ++i) {
-          String escaped = htmlEscape(networks[i].ssid);
-          int rssi = networks[i].rssi;
-          int bars = (rssi >= -58) ? 4 : (rssi >= -68) ? 3 : (rssi >= -78) ? 2 : 1;
+    if (millis() - attemptStartMs >= kJoinAttemptTimeoutMs) return -1;
+    return 0;
+  };
 
-          page += "<div class='net' data-ssid=\"" + escaped + "\" onclick='pickNet(this)'>"
-                  "<span>" + escaped + "</span>"
-                  "<span style='display:inline-flex;align-items:center;gap:6px;color:#9aa2b1;font-size:.78rem;'>"
-                  + String(networks[i].open ? "Open" : "&#128274;") +
-                  "<span class='bars'>"
-                  "<i style='height:4px' class='" + String(bars >= 1 ? "on" : "") + "'></i>"
-                  "<i style='height:7px' class='" + String(bars >= 2 ? "on" : "") + "'></i>"
-                  "<i style='height:10px' class='" + String(bars >= 3 ? "on" : "") + "'></i>"
-                  "<i style='height:13px' class='" + String(bars >= 4 ? "on" : "") + "'></i>"
-                  "</span></span></div>";
-        }
-        page += "</div>";
-      } else {
-        page += "<div class='err' style='color:#ffd699;border-color:rgba(255,190,118,.35);background:rgba(255,190,118,.1);'>"
-                "No 2.4 GHz networks found.</div>";
-      }
-
-      page += "<form method='POST' action='http://192.168.4.1/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Connecting...';b.style.opacity='.75';\">"
-              "<input id='ssid' name='ssid' type='text' placeholder='Wi-Fi network name (2.4 GHz)' required autocapitalize='none' autocorrect='off' style='margin-bottom:10px;'/>"
-              "<input id='pass' name='pass' type='password' placeholder='Password' autocapitalize='none' autocorrect='off'/>"
-              "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
-              "<button id='sbtn' class='btn' type='submit'>Connect</button>"
-              "</form>"
-              "<a class='link-muted' href='http://192.168.4.1/rescan'>&#8635; Refresh</a>"
-              "<script>"
-              "function pickNet(el){"
-              "document.querySelectorAll('.net').forEach(function(n){n.classList.remove('sel');});"
-              "el.classList.add('sel');"
-              "document.getElementById('ssid').value=el.getAttribute('data-ssid');"
-              "document.getElementById('pass').focus();"
-              "}"
-              "</script></div></body></html>";
-
-      apServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
-      apServer.send(200, "text/html; charset=utf-8", page);
-    };
-
-    apServer.on("/", HTTP_GET, sendSetupPage);
-    apServer.on("/hotspot-detect.html", HTTP_GET, sendSetupPage);
-    apServer.on("/library/test/success.html", HTTP_GET, sendSetupPage);
-    apServer.on("/generate_204", HTTP_GET, sendSetupPage);
-    apServer.on("/gen_204", HTTP_GET, sendSetupPage);
-    apServer.on("/ncsi.txt", HTTP_GET, sendSetupPage);
-    apServer.on("/connecttest.txt", HTTP_GET, sendSetupPage);
-
-    apServer.on("/rescan", HTTP_GET, [&]() {
-      String rescanHtml =
-        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><style>";
-      rescanHtml += kCozyThemeCss;
-      rescanHtml += "</style></head><body><div class='card'><div class='hero'>"
-                    "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
-                    "<h1>Refreshing Wi-Fi…</h1>"
-                    "<p class='sub'>Scanning nearby networks. Rejoin <strong>SpotifyMatrix-Setup</strong> in a moment if your phone switches networks.</p>"
-                    "</div><script>setTimeout(function(){location.href='/';},3600);</script></div></body></html>";
-      apServer.send(200, "text/html; charset=utf-8", rescanHtml);
-      delay(250);
-      requestedRescan = true;
-    });
-
-    apServer.on("/save", HTTP_POST, [&]() {
-      submittedSsid = apServer.arg("ssid");
-      submittedPass = apServer.arg("pass");
-      submittedSsid.trim();
-
-      if (submittedSsid.isEmpty()) {
-        apServer.sendHeader("Location", "/");
-        apServer.send(302, "text/plain", "");
-        return;
-      }
-
-      String ok =
-        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><style>";
-      ok += kCozyThemeCss;
-      ok += "</style></head><body><div class='card'><div class='hero' style='margin-bottom:4px;'>"
+  auto sendSetupPage = [&]() {
+    String page;
+    page.reserve(5800);
+    page += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
+            "<meta name='viewport' content='width=device-width,initial-scale=1,maximum-scale=1'/>"
+            "<title>Connect Wi-Fi</title><style>";
+    page += kCozyThemeCss;
+    page += "</style></head><body><div class='card'><div class='hero'>"
             "<div class='vinyl-wrap'><div class='vinyl'><div class='vlabel'><div class='vhole'></div></div></div></div>"
-            "<h1>Joining " + htmlEscape(submittedSsid) + "…</h1>"
-            "<p class='sub'>Scan the QR code on the frame when it appears.</p>"
-            "</div></div></body></html>";
-      apServer.send(200, "text/html; charset=utf-8", ok);
-      delay(400);
-      gotCredentials = true;
-    });
+            "<h1>Connect Wi-Fi</h1>"
+            "</div>";
 
-    apServer.onNotFound([&]() {
-      // Ignore favicon requests; serve setup page directly so iOS/Android CNA always pops open
-      if (apServer.uri().endsWith(".ico")) {
-        apServer.send(204, "text/plain", "");
-        return;
+    if (!errorBanner.isEmpty()) {
+      page += "<div class='err'>" + htmlEscape(errorBanner) + "</div>";
+    }
+
+    if (!networks.empty()) {
+      page += "<div class='netlist'>";
+      for (size_t i = 0; i < networks.size(); ++i) {
+        String escaped = htmlEscape(networks[i].ssid);
+        int rssi = networks[i].rssi;
+        int bars = (rssi >= -58) ? 4 : (rssi >= -68) ? 3 : (rssi >= -78) ? 2 : 1;
+
+        page += "<div class='net' data-ssid=\"" + escaped + "\" onclick='pickNet(this)'>"
+                "<span>" + escaped + "</span>"
+                "<span style='display:inline-flex;align-items:center;gap:6px;color:#9aa2b1;font-size:.78rem;'>"
+                + String(networks[i].open ? "Open" : "&#128274;") +
+                "<span class='bars'>"
+                "<i style='height:4px' class='" + String(bars >= 1 ? "on" : "") + "'></i>"
+                "<i style='height:7px' class='" + String(bars >= 2 ? "on" : "") + "'></i>"
+                "<i style='height:10px' class='" + String(bars >= 3 ? "on" : "") + "'></i>"
+                "<i style='height:13px' class='" + String(bars >= 4 ? "on" : "") + "'></i>"
+                "</span></span></div>";
       }
-      sendSetupPage();
-    });
-
-    apServer.begin();
-
-    while (!gotCredentials && !requestedRescan) {
-      dns.processNextRequest();
-      apServer.handleClient();
-      display_.tick(); // Keep cute pulsing pixel Wi-Fi arcs animating smoothly!
-      delay(5);
+      page += "</div>";
+    } else {
+      page += "<div class='err' style='color:#ffd699;border-color:rgba(255,190,118,.35);background:rgba(255,190,118,.1);'>"
+              "No 2.4 GHz networks found.</div>";
     }
 
-    apServer.stop();
-    dns.stop();
-    WiFi.softAPdisconnect(true);
-    WiFi.mode(WIFI_OFF);
-    delay(500);
+    // After a failed attempt, keep the network name filled in so only the password needs retyping
+    String prefill = (userState == JoinState::FAILED) ? htmlEscape(userSsid) : String();
 
-    if (requestedRescan) {
-      continue;
+    page += "<form method='POST' action='http://192.168.4.1/save' onsubmit=\"var b=document.getElementById('sbtn');b.textContent='Connecting...';b.style.opacity='.75';\">"
+            "<input id='ssid' name='ssid' type='text' placeholder='Wi-Fi network name (2.4 GHz)' required maxlength='32' autocapitalize='none' autocorrect='off' style='margin-bottom:10px;' value=\"" + prefill + "\"/>"
+            "<input id='pass' name='pass' type='password' placeholder='Password (leave blank if none)' maxlength='63' pattern='.{8,63}' title='Wi-Fi passwords are 8 to 63 characters' autocapitalize='none' autocorrect='off'/>"
+            "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
+            "<button id='sbtn' class='btn' type='submit'>Connect</button>"
+            "</form>"
+            "<a class='link-muted' href='http://192.168.4.1/rescan'>&#8635; Refresh</a>"
+            "<script>"
+            "function pickNet(el){"
+            "document.querySelectorAll('.net').forEach(function(n){n.classList.remove('sel');});"
+            "el.classList.add('sel');"
+            "document.getElementById('ssid').value=el.getAttribute('data-ssid');"
+            "document.getElementById('pass').focus();"
+            "}"
+            "</script></div></body></html>";
+
+    apServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+    apServer.send(200, "text/html; charset=utf-8", page);
+  };
+
+  apServer.on("/", HTTP_GET, sendSetupPage);
+  apServer.on("/hotspot-detect.html", HTTP_GET, sendSetupPage);
+  apServer.on("/library/test/success.html", HTTP_GET, sendSetupPage);
+  apServer.on("/generate_204", HTTP_GET, sendSetupPage);
+  apServer.on("/gen_204", HTTP_GET, sendSetupPage);
+  apServer.on("/ncsi.txt", HTTP_GET, sendSetupPage);
+  apServer.on("/connecttest.txt", HTTP_GET, sendSetupPage);
+
+  // Scans in AP+STA mode, so the phone stays on the setup hotspot.
+  apServer.on("/rescan", HTTP_GET, [&]() {
+    if (!(attemptActive && !attemptIsSaved) && userState != JoinState::OK) {
+      if (attemptActive) abortAttempt(); // background retry of saved Wi-Fi can wait
+      networks = scanNearby24Ghz(false);
+    }
+    apServer.sendHeader("Cache-Control", "no-store");
+    apServer.sendHeader("Location", "http://192.168.4.1/");
+    apServer.send(302, "text/plain", "");
+  });
+
+  apServer.on("/save", HTTP_POST, [&]() {
+    String ssid = apServer.arg("ssid");
+    String pass = apServer.arg("pass");
+    // Trim stray spaces from a typed name, unless the exact name (spaces and all) is a nearby network
+    bool exactMatch = false;
+    for (const auto& net : networks) {
+      if (net.ssid == ssid) { exactMatch = true; break; }
+    }
+    if (!exactMatch) ssid.trim();
+
+    if (ssid.isEmpty() || userState == JoinState::OK) {
+      apServer.sendHeader("Location", "http://192.168.4.1/");
+      apServer.send(302, "text/plain", "");
+      return;
     }
 
-    display_.showStatusMessage("WIFI", "Joining...", submittedSsid.c_str(), 0x1DB9);
-    if (tryConnectSta(submittedSsid, submittedPass, 11000) ||
-        tryConnectSta(submittedSsid, submittedPass, 12000)) {
-      prefs_.putString("wifi_ssid", submittedSsid);
-      prefs_.putString("wifi_pass", submittedPass);
-      return true;
+    if (attemptActive) abortAttempt();
+    userSsid = ssid;
+    userPass = pass;
+    errorBanner = "";
+    statusMsg = "";
+    restoreScreenAtMs = 0;
+
+    if (startAttempt(userSsid, userPass, false)) {
+      userState = JoinState::TESTING;
+      display_.showStatusMessage("WIFI", "Joining...", userSsid.c_str(), 0x1DB9);
+    } else {
+      userState = JoinState::FAILED;
+      statusMsg = "That network name or password isn't a valid length (passwords are 8-63 characters).";
+      errorBanner = "Couldn't join \"" + userSsid + "\": " + statusMsg;
     }
 
-    const char* shortReason = (g_lastDisconnectReason == 201) ? "5GHz only?" : "Check pass";
-    display_.showStatusMessage("OOPS!", shortReason, "Try again", 0xF800);
-    errorBanner = "Couldn't join \"" + submittedSsid + "\": " + String(disconnectReasonToText(g_lastDisconnectReason));
-    delay(2000);
+    String page =
+      "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/><style>";
+    page += kCozyThemeCss;
+    page += "</style></head><body><div class='card'><div class='hero' style='margin-bottom:4px;'>"
+            "<div class='vinyl-wrap'><div class='vinyl' id='v'><div class='vlabel'><div class='vhole'></div></div></div></div>"
+            "<h1 id='t'>Joining " + htmlEscape(userSsid) + "&hellip;</h1>"
+            "<p class='sub' id='m'>This can take up to 20 seconds. Keep this page open.</p>"
+            "</div>"
+            "<a id='r' class='btn' href='http://192.168.4.1/' style='display:none'>Try again</a>"
+            "</div><script>"
+            "var t=document.getElementById('t'),m=document.getElementById('m'),r=document.getElementById('r'),v=document.getElementById('v'),f=0;"
+            "function poll(){fetch('/status',{cache:'no-store'}).then(function(x){return x.json();}).then(function(s){f=0;"
+            "if(s.state=='ok'){t.textContent='Connected!';m.textContent=s.msg;v.style.animation='none';return;}"
+            "if(s.state=='fail'){t.textContent='Couldn\\'t connect';m.textContent=s.msg;r.style.display='flex';v.style.animation='none';return;}"
+            "setTimeout(poll,1000);}).catch(function(){f++;"
+            "if(f>10){t.textContent='Almost there';m.textContent='Your phone left the setup network. If a QR code is on the frame, you\\'re connected: put your phone back on your home Wi-Fi and scan it. If not, rejoin SpotifyMatrix-Setup and try again.';return;}"
+            "setTimeout(poll,1500);});}"
+            "setTimeout(poll,800);"
+            "</script></body></html>";
+    apServer.sendHeader("Cache-Control", "no-store");
+    apServer.send(200, "text/html; charset=utf-8", page);
+  });
+
+  apServer.on("/status", HTTP_GET, [&]() {
+    JsonDocument doc;
+    switch (userState) {
+      case JoinState::IDLE:    doc["state"] = "idle"; break;
+      case JoinState::TESTING: doc["state"] = "testing"; break;
+      case JoinState::OK:      doc["state"] = "ok"; break;
+      case JoinState::FAILED:  doc["state"] = "fail"; break;
+    }
+    doc["msg"] = statusMsg;
+    String out;
+    serializeJson(doc, out);
+    apServer.sendHeader("Cache-Control", "no-store");
+    apServer.send(200, "application/json", out);
+  });
+
+  apServer.onNotFound([&]() {
+    // Ignore favicon requests; serve setup page directly so iOS/Android CNA always pops open
+    if (apServer.uri().endsWith(".ico")) {
+      apServer.send(204, "text/plain", "");
+      return;
+    }
+    sendSetupPage();
+  });
+
+  apServer.begin();
+
+  while (true) {
+    dns.processNextRequest();
+    apServer.handleClient();
+    display_.tick(); // Keep cute pulsing pixel Wi-Fi arcs animating smoothly!
+    delay(5);
+
+    uint32_t now = millis();
+
+    if (attemptActive) {
+      int res = pumpAttempt();
+      if (res == 1) {
+        attemptActive = false;
+        Serial.printf("[Portal] Joined '%s' IP=%s\n", attemptSsid.c_str(), WiFi.localIP().toString().c_str());
+        if (attemptIsSaved) {
+          savedJoined = true;
+          break; // Nobody is on the hotspot; nothing to report back
+        }
+        prefs_.putString("wifi_ssid", userSsid);
+        prefs_.putString("wifi_pass", userPass);
+        userState = JoinState::OK;
+        statusMsg = "Make sure your phone is back on \"" + userSsid + "\", then scan the QR code on the frame.";
+        okAtMs = now;
+        display_.showStatusMessage("YAY!", "Wi-Fi", "connected", 0x1DB9);
+      } else if (res == -1) {
+        uint8_t reason = g_lastDisconnectReason;
+        abortAttempt();
+        if (attemptIsSaved) {
+          Serial.printf("[Portal] Saved Wi-Fi still unavailable (reason=%u)\n", static_cast<unsigned>(reason));
+          lastSavedTryMs = now;
+        } else {
+          userState = JoinState::FAILED;
+          statusMsg = disconnectReasonToText(reason);
+          errorBanner = "Couldn't join \"" + userSsid + "\": " + statusMsg;
+          display_.showStatusMessage("OOPS!", disconnectReasonShort(reason), "Try again", 0xF800);
+          restoreScreenAtMs = now + kOopsDisplayMs;
+          if (restoreScreenAtMs == 0) restoreScreenAtMs = 1; // 0 means "nothing pending"
+
+        }
+      }
+    }
+
+    if (userState == JoinState::OK && now - okAtMs >= kSuccessLingerMs) {
+      break;
+    }
+
+    if (restoreScreenAtMs != 0 && static_cast<int32_t>(now - restoreScreenAtMs) >= 0) {
+      restoreScreenAtMs = 0;
+      showingJoinQr = true;
+      lastScreenFlipMs = now;
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+    }
+
+    if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
+        now - lastScreenFlipMs >= (showingJoinQr ? PortalConfig::SETUP_QR_SHOW_MS : PortalConfig::SETUP_PASS_SHOW_MS)) {
+      showingJoinQr = !showingJoinQr;
+      lastScreenFlipMs = now;
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+    }
+
+    // Saved network exists but wasn't reachable at boot (often the router is still starting
+    // after a power cut). Keep retrying it, but only while nobody is using the hotspot,
+    // since a join attempt can briefly move the AP's channel.
+    if (!savedSsid.isEmpty() && !attemptActive &&
+        userState != JoinState::TESTING && userState != JoinState::OK &&
+        WiFi.softAPgetStationNum() == 0 &&
+        now - lastSavedTryMs >= kSavedRetryIntervalMs) {
+      if (!startAttempt(savedSsid, savedPass, true)) {
+        lastSavedTryMs = now;
+      }
+    }
   }
+
+  apServer.stop();
+  dns.stop();
+  // Drops only the AP; the STA link that just connected stays up.
+  WiFi.softAPdisconnect(true);
+  WiFi.setAutoReconnect(true);
+  delay(200);
+  if (WiFi.status() != WL_CONNECTED) {
+    Serial.println("[Portal] STA dropped while closing hotspot; reconnecting");
+    WiFi.reconnect();
+  }
+  Serial.printf("[Portal] Leaving setup (%s)\n", savedJoined ? "saved network came back" : "new network");
+  return true;
+}
+
+String PortalServer::setupHotspotPassword() {
+  String pass = prefs_.getString("ap_pass", "");
+  if (pass.length() == 8) return pass;
+
+  // No 0/O, 1/l/I so it is easy to read off the LEDs and type on a phone
+  static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
+  pass = "";
+  for (int i = 0; i < 8; ++i) {
+    pass += kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
+  }
+  prefs_.putString("ap_pass", pass); // Kept across "Change Wi-Fi"; a factory reset makes a new one
+  return pass;
+}
+
+bool PortalServer::recoverLostWifi() {
+  Serial.println("[WiFi] Offline too long; reopening setup hotspot while retrying saved network");
+  server_.stop(); // The setup portal needs port 80
+  MDNS.end();
+
+  String savedSsid = prefs_.getString("wifi_ssid", "");
+  String savedPass = prefs_.getString("wifi_pass", "");
+  bool ok = runCaptiveWifiSetup(savedSsid, savedPass);
+
+  if (MDNS.begin(PortalConfig::MDNS_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+  }
+  server_.begin();
+  return ok;
+}
+
+namespace {
+  // "http://Host:80/path" -> "host"
+  String hostPart(String v) {
+    int scheme = v.indexOf("://");
+    if (scheme >= 0) v = v.substring(scheme + 3);
+    int slash = v.indexOf('/');
+    if (slash >= 0) v = v.substring(0, slash);
+    int colon = v.indexOf(':');
+    if (colon >= 0) v = v.substring(0, colon);
+    v.toLowerCase();
+    return v;
+  }
+}
+
+bool PortalServer::isLocalHost(const String& host) const {
+  if (host.isEmpty()) return false;
+  if (host == localIpString()) return true;
+  // Names the router's DNS may give the frame (from its DHCP hostname). A fixed list, not a
+  // "spotifymatrix.*" wildcard, so a rebinding domain like spotifymatrix.evil.com is refused.
+  static const char* kSuffixes[] = {"", ".local", ".lan", ".home", ".localdomain", ".home.arpa", ".internal"};
+  String mdns = String(PortalConfig::MDNS_HOSTNAME);
+  for (const char* suffix : kSuffixes) {
+    if (host == mdns + suffix) return true;
+  }
+  return false;
+}
+
+// Rejects state-changing requests that a web page on another site could send to the frame
+// (cross-site form posts) and requests that reach it through a hostile DNS name (rebinding).
+bool PortalServer::isTrustedRequest() {
+  if (!isLocalHost(hostPart(server_.hostHeader()))) return false;
+
+  String origin = server_.header("Origin");
+  if (origin.length() > 0) {
+    return origin != "null" && isLocalHost(hostPart(origin));
+  }
+  String referer = server_.header("Referer");
+  if (referer.length() > 0) {
+    return isLocalHost(hostPart(referer));
+  }
+  return true; // Non-browser clients send neither header and can't be driven cross-site
+}
+
+bool PortalServer::rejectIfUntrusted() {
+  if (isTrustedRequest()) return false;
+  Serial.printf("[HTTP] Blocked %s (Host=%s Origin=%s)\n", server_.uri().c_str(),
+                server_.hostHeader().c_str(), server_.header("Origin").c_str());
+  server_.send(403, "text/plain", "Forbidden");
+  return true;
 }
 
 String PortalServer::localIpString() const {
   return WiFi.localIP().toString();
+}
+
+// Setup QR target: goes straight to Spotify sign-in, skipping the "Connect Spotify" tap
+String PortalServer::localLoginUrl() const {
+  return "http://" + localIpString() + "/login";
 }
 
 String PortalServer::localSetupUrl() const {
@@ -440,13 +758,15 @@ void PortalServer::beginHttpServer(std::function<void()> onAuthSuccess) {
   server_.on("/", HTTP_GET, [this]() { handleRoot(); });
   server_.on("/login", HTTP_GET, [this]() { handleLogin(); });
   server_.on("/callback", HTTP_GET, [this]() { handleCallback(); });
-  server_.on("/manual-code", HTTP_POST, [this]() { handleManualCode(); });
-  server_.on("/client-id", HTTP_POST, [this]() { handleSetClientId(); });
-  server_.on("/brightness", HTTP_POST, [this]() { handleBrightness(); });
-  server_.on("/resume", HTTP_POST, [this]() { handleResume(); });
-  server_.on("/logout", HTTP_POST, [this]() { handleLogout(); });
-  server_.on("/reset-wifi", HTTP_POST, [this]() { handleResetWifi(); });
+  server_.on("/manual-code", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleManualCode(); });
+  server_.on("/client-id", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleSetClientId(); });
+  server_.on("/brightness", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleBrightness(); });
+  server_.on("/resume", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleResume(); });
+  server_.on("/logout", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleLogout(); });
+  server_.on("/reset-wifi", HTTP_POST, [this]() { if (!rejectIfUntrusted()) handleResetWifi(); });
 
+  static const char* kHeaders[] = {"Origin", "Referer"};
+  server_.collectHeaders(kHeaders, 2);
   server_.begin();
 }
 
@@ -458,7 +778,7 @@ void PortalServer::handleClient() {
     if (spotify_.processPendingAuthExchange(err)) {
       if (onAuthSuccess_) onAuthSuccess_();
     } else {
-      display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+      display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
     }
   }
 }
@@ -540,7 +860,10 @@ void PortalServer::handleRoot() {
                 "Open in Spotify &nearr;</a>";
       }
     } else {
-      html += "<div style='text-align:center;padding:2px 0;color:#9aa2b1;font-size:.88rem;'>Nothing playing</div>";
+      html += "<div style='text-align:center;padding:2px 0;'>"
+              "<div style='font-weight:800;color:#5ef092;'>All set!</div>"
+              "<div style='color:#b8bfcc;font-size:.88rem;margin-top:4px;'>Play something on Spotify and it'll show up on the frame.</div>"
+              "</div>";
     }
     html += "</div>";
   }
@@ -602,7 +925,7 @@ void PortalServer::handleCallback() {
       display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
     }
   } else if (!spotify_.isAuthorized()) {
-    display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+    display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
   }
 
   server_.sendHeader("Cache-Control", "no-store");
@@ -665,7 +988,7 @@ void PortalServer::handleResume() {
 void PortalServer::handleLogout() {
   spotify_.clearAuth();
   display_.clearCoverCache();
-  display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+  display_.showQrSetupScreen(localLoginUrl(), localIpString(), false);
 
   server_.sendHeader("Location", "/");
   server_.send(302, "text/plain", "");
