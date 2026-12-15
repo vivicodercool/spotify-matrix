@@ -578,12 +578,12 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(63, 63, mint);
 
   // Personal greeting with bottom-right waving pet companion
-  // "Hi," centered as one word; the comma is drawn 2 px lower so it sits below the baseline
+  // "Hi," centered as one word; the comma is drawn 2 px lower and 1 px left so it sits below the baseline
   const int16_t hiX = (64 - (3 * 6 - 1)) / 2;
   matrix_->setTextColor(blush);
   matrix_->setCursor(hiX, 13);
   matrix_->print("Hi");
-  matrix_->setCursor(hiX + 12, 15);
+  matrix_->setCursor(hiX + 11, 15);
   matrix_->print(",");
   drawCenteredText(DisplayConfig::GREETING_NAME, 25, mint);
 
