@@ -1,40 +1,265 @@
 #include "portal_server.h"
 #include "config.h"
 
+#include <DNSServer.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
-#include <WiFiManager.h>
+#include <algorithm>
+#include <vector>
+
+namespace {
+  struct ScannedNet {
+    String ssid;
+    int32_t rssi;
+    bool open;
+  };
+
+  std::vector<ScannedNet> scanNearby24Ghz() {
+    WiFi.mode(WIFI_STA);
+    WiFi.disconnect(true, true);
+    delay(120);
+
+    int n = WiFi.scanNetworks(false, false);
+    std::vector<ScannedNet> nets;
+    if (n > 0) {
+      for (int i = 0; i < n; ++i) {
+        String s = WiFi.SSID(i);
+        s.trim();
+        if (s.isEmpty()) continue;
+        int32_t r = WiFi.RSSI(i);
+        bool isOpen = (WiFi.encryptionType(i) == WIFI_AUTH_OPEN);
+
+        bool exists = false;
+        for (auto& item : nets) {
+          if (item.ssid == s) {
+            if (r > item.rssi) item.rssi = r;
+            exists = true;
+            break;
+          }
+        }
+        if (!exists) {
+          nets.push_back({s, r, isOpen});
+        }
+      }
+      std::sort(nets.begin(), nets.end(), [](const ScannedNet& a, const ScannedNet& b) {
+        return a.rssi > b.rssi;
+      });
+      if (nets.size() > 15) {
+        nets.resize(15);
+      }
+    }
+    WiFi.scanDelete();
+    return nets;
+  }
+}
 
 PortalServer::PortalServer(DisplayManager& display, SpotifyClient& spotify, Preferences& prefs)
   : display_(display), spotify_(spotify), prefs_(prefs) {}
 
-bool PortalServer::connectWifi(bool forceCaptivePortal) {
+bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs) {
+  if (ssid.isEmpty()) return false;
+
+  WiFi.softAPdisconnect(true);
   WiFi.mode(WIFI_STA);
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(ssid.c_str(), pass.c_str());
 
-  WiFiManager wm;
-  wm.setDarkMode(true);
-  wm.setConfigPortalTimeout(240);
-  wm.setAPCallback([this](WiFiManager* mgr) {
-    (void)mgr;
-    display_.showWifiSetupScreen(PortalConfig::AP_SSID);
-  });
+  uint32_t start = millis();
+  while (millis() - start < timeoutMs) {
+    if (WiFi.status() == WL_CONNECTED) {
+      return true;
+    }
+    delay(150);
+  }
+  return (WiFi.status() == WL_CONNECTED);
+}
 
-  bool connected = false;
-  if (forceCaptivePortal) {
-    display_.showWifiSetupScreen(PortalConfig::AP_SSID);
-    connected = wm.startConfigPortal(PortalConfig::AP_SSID);
-  } else {
-    display_.showStatusMessage("WIFI", "Connecting...", nullptr, 0x1DB9);
-    connected = wm.autoConnect(PortalConfig::AP_SSID);
+bool PortalServer::connectWifi(bool forceCaptivePortal) {
+  String savedSsid = prefs_.getString("wifi_ssid", "");
+  String savedPass = prefs_.getString("wifi_pass", "");
+
+  if (!forceCaptivePortal && savedSsid.length() > 0) {
+    display_.showStatusMessage("WIFI", "Connecting...", savedSsid.c_str(), 0x1DB9);
+    // Try twice (24s total) so a home router rebooting after a power outage reconnects automatically
+    if (tryConnectSta(savedSsid, savedPass, 12000) || tryConnectSta(savedSsid, savedPass, 12000)) {
+      MDNS.begin(PortalConfig::MDNS_HOSTNAME);
+      MDNS.addService("http", "tcp", 80);
+      return true;
+    }
   }
 
-  if (!connected) {
+  if (!runCaptiveWifiSetup()) {
     return false;
   }
 
   MDNS.begin(PortalConfig::MDNS_HOSTNAME);
   MDNS.addService("http", "tcp", 80);
   return true;
+}
+
+bool PortalServer::runCaptiveWifiSetup() {
+  String errorBanner;
+
+  while (true) {
+    // 1. Pre-scan 2.4 GHz networks BEFORE starting the hotspot so the AP never channel-hops!
+    display_.showStatusMessage("WIFI SETUP", "Scanning", "Wi-Fi...", 0x1DB9);
+    std::vector<ScannedNet> networks = scanNearby24Ghz();
+
+    // 2. Start rock-solid pure WIFI_AP hotspot on 192.168.4.1
+    IPAddress apIp(192, 168, 4, 1);
+    IPAddress subnet(255, 255, 255, 0);
+
+    WiFi.mode(WIFI_AP);
+    WiFi.softAPConfig(apIp, apIp, subnet);
+    WiFi.softAP(PortalConfig::AP_SSID);
+    delay(150);
+
+    DNSServer dns;
+    dns.setErrorReplyCode(DNSReplyCode::NoError);
+    dns.start(53, "*", apIp);
+
+    display_.showWifiSetupScreen(PortalConfig::AP_SSID);
+
+    WebServer apServer(80);
+    String submittedSsid;
+    String submittedPass;
+    bool gotCredentials = false;
+    bool requestedRescan = false;
+
+    auto sendSetupPage = [&]() {
+      String page;
+      page.reserve(4600);
+      page += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
+              "<meta name='viewport' content='width=device-width,initial-scale=1'/>"
+              "<title>Album Matrix Wi-Fi Setup</title><style>"
+              "*{box-sizing:border-box;}"
+              "body{margin:0;padding:18px;background:#121212;color:#fff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;display:flex;justify-content:center;}"
+              ".card{width:100%;max-width:420px;background:#181818;border:1px solid #282828;border-radius:16px;padding:22px;}"
+              "h1{margin:0 0 6px;font-size:1.3rem;}"
+              ".sub{color:#b3b3b3;font-size:.88rem;margin-bottom:14px;line-height:1.4;}"
+              ".err{background:rgba(233,20,41,.16);border:1px solid rgba(233,20,41,.45);color:#ff9ba3;border-radius:10px;padding:11px;font-size:.86rem;margin-bottom:14px;}"
+              ".netlist{max-height:210px;overflow-y:auto;border:1px solid #2c2c2c;border-radius:10px;background:#101010;margin-bottom:14px;}"
+              ".net{display:flex;justify-content:space-between;align-items:center;padding:11px 13px;border-bottom:1px solid #222;cursor:pointer;font-size:.93rem;}"
+              ".net:last-child{border-bottom:none;}"
+              ".net:active,.net.sel{background:#1e3a28;color:#1ed760;}"
+              ".rssi{color:#888;font-size:.78rem;margin-left:8px;white-space:nowrap;}"
+              "label{display:block;font-size:.84rem;color:#ccc;margin:10px 0 5px;font-weight:600;}"
+              "input[type=text],input[type=password]{width:100%;padding:11px 12px;border-radius:9px;border:1px solid #383838;background:#0c0c0c;color:#fff;font-size:.96rem;}"
+              ".showpw{display:flex;align-items:center;gap:7px;margin-top:8px;font-size:.84rem;color:#b3b3b3;font-weight:400;}"
+              ".btn{display:block;width:100%;padding:14px;border-radius:999px;background:#1DB954;color:#000;font-weight:700;font-size:1rem;border:none;cursor:pointer;margin-top:16px;}"
+              ".rescan{display:block;text-align:center;color:#b3b3b3;font-size:.84rem;margin-top:14px;text-decoration:underline;}"
+              "</style></head><body><div class='card'>"
+              "<h1>Connect Album Matrix</h1>"
+              "<div class='sub'>Select your <strong>2.4 GHz</strong> home Wi-Fi network below:</div>";
+
+      if (!errorBanner.isEmpty()) {
+        page += "<div class='err'>" + htmlEscape(errorBanner) + "</div>";
+      }
+
+      if (!networks.empty()) {
+        page += "<div class='netlist'>";
+        for (size_t i = 0; i < networks.size(); ++i) {
+          String escapedAttr = htmlEscape(networks[i].ssid);
+          int qual = constrain(2 * (networks[i].rssi + 100), 5, 100);
+          page += "<div class='net' data-ssid=\"" + escapedAttr + "\" onclick='pickNet(this)'>"
+                  "<span>" + escapedAttr + "</span>"
+                  "<span class='rssi'>" + String(qual) + "%" + (networks[i].open ? "" : " &#128274;") + "</span></div>";
+        }
+        page += "</div>";
+      } else {
+        page += "<div class='sub' style='color:#ffbe76;'>No 2.4 GHz networks detected—type your Wi-Fi name below or tap Rescan.</div>";
+      }
+
+      page += "<form method='POST' action='/save' onsubmit=\"document.getElementById('sbtn').textContent='Connecting...';\">"
+              "<label for='ssid'>Wi-Fi Network Name (SSID)</label>"
+              "<input id='ssid' name='ssid' type='text' placeholder='Tap a network above or type SSID' required autocapitalize='none' autocorrect='off'/>"
+              "<label for='pass'>Wi-Fi Password</label>"
+              "<input id='pass' name='pass' type='password' placeholder='Leave blank if open network' autocapitalize='none' autocorrect='off'/>"
+              "<label class='showpw'><input type='checkbox' onchange=\"document.getElementById('pass').type=this.checked?'text':'password'\"/> Show password</label>"
+              "<button id='sbtn' class='btn' type='submit'>Connect to Wi-Fi</button>"
+              "</form>"
+              "<a class='rescan' href='/rescan'>Rescan Wi-Fi Networks</a>"
+              "<script>"
+              "function pickNet(el){"
+              "document.querySelectorAll('.net').forEach(function(n){n.classList.remove('sel');});"
+              "el.classList.add('sel');"
+              "document.getElementById('ssid').value=el.getAttribute('data-ssid');"
+              "document.getElementById('pass').focus();"
+              "}"
+              "</script></div></body></html>";
+
+      apServer.sendHeader("Cache-Control", "no-store, no-cache, must-revalidate");
+      apServer.send(200, "text/html; charset=utf-8", page);
+    };
+
+    apServer.on("/", HTTP_GET, sendSetupPage);
+
+    apServer.on("/rescan", HTTP_GET, [&]() {
+      apServer.send(200, "text/html; charset=utf-8",
+        "<html><body style='background:#121212;color:#fff;font-family:sans-serif;text-align:center;padding:40px;'>"
+        "<h2>Scanning Wi-Fi...</h2><p>Reconnect to <strong>SpotifyMatrix-Setup</strong> in 3 seconds if disconnected.</p>"
+        "<script>setTimeout(function(){location.href='/';},3500);</script></body></html>");
+      delay(250);
+      requestedRescan = true;
+    });
+
+    apServer.on("/save", HTTP_POST, [&]() {
+      submittedSsid = apServer.arg("ssid");
+      submittedPass = apServer.arg("pass");
+      submittedSsid.trim();
+
+      if (submittedSsid.isEmpty()) {
+        apServer.sendHeader("Location", "/");
+        apServer.send(302, "text/plain", "");
+        return;
+      }
+
+      String ok =
+        "<!DOCTYPE html><html><head><meta charset='UTF-8'/><meta name='viewport' content='width=device-width,initial-scale=1'/>"
+        "<title>Connecting...</title></head><body style='margin:0;padding:28px;background:#121212;color:#fff;font-family:-apple-system,sans-serif;text-align:center;'>"
+        "<div style='max-width:380px;margin:30px auto;background:#181818;border-radius:16px;padding:24px;border:1px solid #282828;'>"
+        "<h2 style='color:#1DB954;margin-top:0;'>Connecting to " + htmlEscape(submittedSsid) + "…</h2>"
+        "<p style='color:#b3b3b3;line-height:1.45;'>Watch your <strong>64x64 Album Matrix</strong> screen! Once connected, a <strong>QR code</strong> will appear on the LEDs to link your Spotify account.</p>"
+        "</div></body></html>";
+      apServer.send(200, "text/html; charset=utf-8", ok);
+      delay(400);
+      gotCredentials = true;
+    });
+
+    // Redirect all iOS / Android / Windows captive portal probes straight to our single-page form
+    apServer.onNotFound([&]() {
+      apServer.sendHeader("Location", "http://192.168.4.1/");
+      apServer.send(302, "text/plain", "");
+    });
+
+    apServer.begin();
+
+    while (!gotCredentials && !requestedRescan) {
+      dns.processNextRequest();
+      apServer.handleClient();
+      delay(5);
+    }
+
+    apServer.stop();
+    dns.stop();
+    WiFi.softAPdisconnect(true);
+    delay(150);
+
+    if (requestedRescan) {
+      continue;
+    }
+
+    display_.showStatusMessage("WIFI", "Joining...", submittedSsid.c_str(), 0x1DB9);
+    if (tryConnectSta(submittedSsid, submittedPass, 16000)) {
+      prefs_.putString("wifi_ssid", submittedSsid);
+      prefs_.putString("wifi_pass", submittedPass);
+      return true;
+    }
+
+    display_.showStatusMessage("WIFI FAIL", "Check pass", "Retrying...", 0xF800);
+    errorBanner = "Could not connect to \"" + submittedSsid + "\". Double-check your password (and make sure it is a 2.4 GHz Wi-Fi network).";
+    delay(2000);
+  }
 }
 
 String PortalServer::localIpString() const {
@@ -47,8 +272,9 @@ String PortalServer::localSetupUrl() const {
 
 void PortalServer::wipeWifiAndReboot() {
   display_.showStatusMessage("RESET", "Clearing WiFi", "Rebooting...", 0xF800);
-  WiFiManager wm;
-  wm.resetSettings();
+  prefs_.remove("wifi_ssid");
+  prefs_.remove("wifi_pass");
+  WiFi.disconnect(true, true);
   delay(800);
   ESP.restart();
 }
@@ -223,7 +449,6 @@ void PortalServer::handleManualCode() {
   String input = server_.arg("code");
   input.trim();
 
-  // If user pasted the entire callback URL, extract ?code=...
   int codeIdx = input.indexOf("code=");
   if (codeIdx >= 0) {
     input = input.substring(codeIdx + 5);

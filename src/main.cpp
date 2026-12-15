@@ -1,7 +1,6 @@
 #include <Arduino.h>
 #include <Preferences.h>
 #include <WiFi.h>
-#include <WiFiManager.h>
 
 #include "config.h"
 #include "display_manager.h"
@@ -31,8 +30,7 @@ namespace {
         if (millis() - start >= PortalConfig::RESET_HOLD_MS) {
           g_display.showStatusMessage("RESETTING", "Wiping WiFi", "& Spotify", 0xF800);
           g_prefs.clear();
-          WiFiManager wm;
-          wm.resetSettings();
+          WiFi.disconnect(true, true);
           delay(1200);
           ESP.restart();
         }

@@ -169,11 +169,12 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid) {
   uint16_t white = matrix_->color565(190, 190, 190);
   uint16_t gray  = matrix_->color565(110, 110, 110);
 
-  drawCenteredText("WIFI SETUP", 6, green);
-  matrix_->drawFastHLine(4, 16, 56, gray);
-  drawCenteredText("Join WiFi:", 22, gray);
-  drawCenteredText("Spotify", 34, white);
-  drawCenteredText("Matrix", 44, white);
+  drawCenteredText("WIFI SETUP", 4, green);
+  matrix_->drawFastHLine(4, 14, 56, gray);
+  drawCenteredText("Join WiFi:", 18, gray);
+  drawCenteredText("Spotify", 29, white);
+  drawCenteredText("Matrix", 39, white);
+  drawCenteredText("192.168.4.1", 52, green);
   (void)apSsid;
 }
 

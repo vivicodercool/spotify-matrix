@@ -27,6 +27,9 @@ private:
   WebServer server_{80};
   std::function<void()> onAuthSuccess_;
 
+  bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
+  bool runCaptiveWifiSetup();
+
   void handleRoot();
   void handleLogin();
   void handleCallback();
