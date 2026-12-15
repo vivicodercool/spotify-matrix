@@ -33,8 +33,11 @@ namespace {
   };
 
   std::vector<ScannedNet> scanNearby24Ghz() {
+    WiFi.mode(WIFI_OFF);
+    delay(150);
     WiFi.mode(WIFI_STA);
     WiFi.disconnect(true, true);
+    WiFi.setTxPower(WIFI_POWER_15dBm);
     delay(120);
 
     int n = WiFi.scanNetworks(false, false);
@@ -141,22 +144,27 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   g_lastDisconnectReason = 0;
   WiFi.persistent(false);
 
-  // Only perform full WIFI_OFF teardown if we were previously running the SoftAP setup hotspot
-  if (WiFi.getMode() & WIFI_AP) {
-    WiFi.softAPdisconnect(false);
+  // Cleanly tear down any prior SoftAP or wedged STA attempt before starting fresh
+  if (WiFi.getMode() != WIFI_MODE_NULL) {
+    if (WiFi.getMode() & WIFI_AP) {
+      WiFi.softAPdisconnect(true);
+    }
     WiFi.disconnect(true, false);
     WiFi.mode(WIFI_OFF);
-    delay(450);
+    delay(300);
   }
 
   WiFi.mode(WIFI_STA);
+  delay(80);
   WiFi.setHostname(PortalConfig::MDNS_HOSTNAME);
   WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
   WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
-  WiFi.setScanMethod(WIFI_FAST_SCAN);
-  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL); // Picks strongest node on mesh Wi-Fi (Eero/Nest/Orbi)
+  // WIFI_ALL_CHANNEL_SCAN ensures multi-AP / mesh networks (UniFi, Eero, Nest, Orbi) pick the strongest node!
+  WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
+  WiFi.setSortMethod(WIFI_CONNECT_AP_BY_SIGNAL);
   WiFi.setAutoReconnect(true);
-  delay(50);
+  // 15 dBm avoids ESP32-S3 PA saturation/reflection against the adjacent HUB75 matrix backplane
+  WiFi.setTxPower(WIFI_POWER_15dBm);
 
   Serial.printf("[WiFi] Connecting to SSID '%s' (pass len=%u)...\n", ssid.c_str(), pass.length());
   if (pass.isEmpty()) {
@@ -164,7 +172,6 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   } else {
     WiFi.begin(ssid.c_str(), pass.c_str());
   }
-  // 15 dBm avoids ESP32-S3 PA saturation/reflection against the adjacent HUB75 matrix backplane
   WiFi.setTxPower(WIFI_POWER_15dBm);
 
   uint32_t start = millis();
@@ -235,6 +242,7 @@ bool PortalServer::runCaptiveWifiSetup() {
     WiFi.mode(WIFI_AP);
     WiFi.softAPConfig(apIp, apIp, subnet);
     WiFi.softAP(PortalConfig::AP_SSID);
+    WiFi.setTxPower(WIFI_POWER_15dBm);
     delay(150);
 
     DNSServer dns;
@@ -380,15 +388,17 @@ bool PortalServer::runCaptiveWifiSetup() {
 
     apServer.stop();
     dns.stop();
-    WiFi.softAPdisconnect(false);
-    delay(150);
+    WiFi.softAPdisconnect(true);
+    WiFi.mode(WIFI_OFF);
+    delay(500);
 
     if (requestedRescan) {
       continue;
     }
 
     display_.showStatusMessage("WIFI", "Joining...", submittedSsid.c_str(), 0x1DB9);
-    if (tryConnectSta(submittedSsid, submittedPass, 20000)) {
+    if (tryConnectSta(submittedSsid, submittedPass, 11000) ||
+        tryConnectSta(submittedSsid, submittedPass, 12000)) {
       prefs_.putString("wifi_ssid", submittedSsid);
       prefs_.putString("wifi_pass", submittedPass);
       return true;
