@@ -148,6 +148,7 @@ bool PortalServer::tryConnectSta(const String& ssid, const String& pass, uint32_
   delay(500);
 
   WiFi.mode(WIFI_STA);
+  WiFi.setHostname(PortalConfig::MDNS_HOSTNAME);
   WiFi.setSleep(false); // Disable ESP32-S3 Wi-Fi modem sleep for instant low-latency HTTPS responses!
   WiFi.setMinSecurity(WIFI_AUTH_OPEN); // Supports Open, WPA, WPA2, and WPA2/WPA3 mixed routers
   WiFi.setScanMethod(WIFI_ALL_CHANNEL_SCAN);
@@ -195,8 +196,10 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
   if (!forceCaptivePortal && savedSsid.length() > 0) {
     display_.showStatusMessage("WIFI", "Joining...", savedSsid.c_str(), 0x1DB9);
     if (tryConnectSta(savedSsid, savedPass, 12000) || tryConnectSta(savedSsid, savedPass, 12000)) {
-      MDNS.begin(PortalConfig::MDNS_HOSTNAME);
-      MDNS.addService("http", "tcp", 80);
+      MDNS.end();
+      if (MDNS.begin(PortalConfig::MDNS_HOSTNAME)) {
+        MDNS.addService("http", "tcp", 80);
+      }
       return true;
     }
   }
@@ -205,8 +208,10 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
     return false;
   }
 
-  MDNS.begin(PortalConfig::MDNS_HOSTNAME);
-  MDNS.addService("http", "tcp", 80);
+  MDNS.end();
+  if (MDNS.begin(PortalConfig::MDNS_HOSTNAME)) {
+    MDNS.addService("http", "tcp", 80);
+  }
   return true;
 }
 

@@ -17,6 +17,11 @@ namespace {
   bool g_qrTextFallback  = false;
   bool g_waitingForFirstSong = false;
 
+  bool g_tempQrActive = false;
+  uint32_t g_tempQrUntilMs = 0;
+  uint32_t g_downPressStartMs = 0;
+  bool g_downHoldTriggered = false;
+
   uint32_t g_lastBtnCheckMs = 0;
   bool g_prevUpPressed   = false;
   bool g_prevDownPressed = false;
@@ -45,6 +50,16 @@ namespace {
     g_display.showQrSetupScreen(g_portal.localSetupUrl(), g_portal.localIpString(), g_qrTextFallback);
   }
 
+  void dismissTempQrView() {
+    g_tempQrActive = false;
+    if (g_waitingForFirstSong) {
+      g_display.showWaitingForMusicScreen();
+    } else {
+      g_display.redrawCachedCover();
+      g_spotify.forceImmediatePoll();
+    }
+  }
+
   void handleButtons() {
     if (millis() - g_lastBtnCheckMs < 35) return;
     g_lastBtnCheckMs = millis();
@@ -52,11 +67,15 @@ namespace {
     bool upPressed   = (digitalRead(MatrixPins::BTN_UP) == LOW);
     bool downPressed = (digitalRead(MatrixPins::BTN_DOWN) == LOW);
 
-    // Rising edge on button press (active LOW)
+    // Rising edge on UP press
     if (upPressed && !g_prevUpPressed) {
       if (g_showingQrScreen) {
         g_qrTextFallback = !g_qrTextFallback;
         enterQrSetupView();
+      } else if (g_tempQrActive) {
+        g_qrTextFallback = !g_qrTextFallback;
+        g_tempQrUntilMs = millis() + 10000;
+        g_display.showQrSetupScreen(g_portal.localSetupUrl(), g_portal.localIpString(), g_qrTextFallback);
       } else if (g_spotify.isQuotaHalted() || g_spotify.isForbiddenHalted()) {
         g_spotify.resumeHaltedPolling();
         g_display.showStatusMessage("SPOTIFY", "Resuming...", nullptr, 0x1DB9);
@@ -68,10 +87,29 @@ namespace {
       }
     }
 
+    // Track DOWN press start for short-tap (dim) vs 1.5s long-hold (pop up Dashboard QR code!)
     if (downPressed && !g_prevDownPressed) {
+      g_downPressStartMs = millis();
+      g_downHoldTriggered = false;
+    }
+
+    if (downPressed && !upPressed && !g_downHoldTriggered && !g_showingQrScreen && !g_tempQrActive) {
+      if (millis() - g_downPressStartMs >= 1500) {
+        g_downHoldTriggered = true;
+        g_tempQrActive = true;
+        g_qrTextFallback = false;
+        g_tempQrUntilMs = millis() + 12000;
+        g_display.showQrSetupScreen(g_portal.localSetupUrl(), g_portal.localIpString(), false);
+      }
+    }
+
+    // Falling edge on DOWN release (short tap)
+    if (!downPressed && g_prevDownPressed && !g_downHoldTriggered) {
       if (g_showingQrScreen) {
         g_qrTextFallback = !g_qrTextFallback;
         enterQrSetupView();
+      } else if (g_tempQrActive) {
+        dismissTempQrView();
       } else {
         int nextB = static_cast<int>(g_display.getBrightness()) - DisplayConfig::BRIGHTNESS_STEP;
         uint8_t clamped = static_cast<uint8_t>(constrain(nextB, DisplayConfig::MIN_BRIGHTNESS, DisplayConfig::MAX_BRIGHTNESS));
@@ -162,6 +200,16 @@ void loop() {
 
   if (g_showingQrScreen) {
     g_showingQrScreen = false;
+  }
+
+  // Keep temporary on-demand dashboard QR popup visible for 12s before returning to cover art
+  if (g_tempQrActive) {
+    if (static_cast<int32_t>(millis() - g_tempQrUntilMs) >= 0) {
+      dismissTempQrView();
+    } else {
+      delay(10);
+      return;
+    }
   }
 
   if (g_spotify.isDueForPoll() && WiFi.status() == WL_CONNECTED) {
