@@ -33,7 +33,6 @@ private:
 
   bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
   void configureStaRadio();
-  String setupHotspotPassword();
   bool isLocalHost(const String& host) const;
   bool isTrustedRequest();
   bool rejectIfUntrusted();

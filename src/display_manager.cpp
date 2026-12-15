@@ -617,7 +617,7 @@ void DisplayManager::drawWifiArcsFrame(uint8_t step) {
   matrix_->drawPixel(42, 8, c3);
 }
 
-void DisplayManager::showWifiSetupScreen(const char* apSsid, const char* apPass, bool showJoinQr) {
+void DisplayManager::showWifiSetupScreen(const char* apSsid, bool showJoinQr) {
   lock();
   if (!matrix_) { unlock(); return; }
   sleeping_ = false;
@@ -625,31 +625,18 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid, const char* apPass,
   matrix_->fillScreen(0);
 
   if (showJoinQr) {
-    // Standard Wi-Fi QR: phone cameras offer "Join SpotifyMatrix-Setup" with the password filled in.
-    // SSID and password contain no characters that need escaping (; , : \ ").
+    // Standard Wi-Fi QR for an open network: phone cameras offer "Join SpotifyMatrix-Setup".
+    // 28 characters, so it fits the same small QR (version 2) as the Spotify setup code.
     animMode_ = AnimMode::NONE;
-    String payload = String("WIFI:T:WPA;S:") + apSsid + ";P:" + apPass + ";;";
-    QRCode qrcode;
-    uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
-    qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, payload.c_str());
-
-    matrix_->fillScreen(matrix_->color565(155, 155, 155));
-    const int scale = 2;
-    const int offset = (64 - (qrcode.size * scale)) / 2;
-    for (uint8_t y = 0; y < qrcode.size; ++y) {
-      for (uint8_t x = 0; x < qrcode.size; ++x) {
-        if (qrcode_getModule(&qrcode, x, y)) {
-          matrix_->fillRect(offset + x * scale, offset + y * scale, scale, scale, 0);
-        }
-      }
-    }
+    String payload = String("WIFI:S:") + apSsid + ";;";
+    drawFramedQr(payload.c_str(), matrix_->color565(40, 120, 235),  // blue rim
+                 matrix_->color565(20, 58, 118), matrix_->color565(8, 16, 34));
     unlock();
     return;
   }
 
   uint16_t border = matrix_->color565(22, 70, 40);
   uint16_t mint   = matrix_->color565(30, 215, 96);
-  uint16_t cream  = matrix_->color565(235, 228, 215);
   uint16_t muted  = matrix_->color565(130, 140, 150);
 
   matrix_->drawRoundRect(0, 0, 64, 64, 6, border);
@@ -660,12 +647,35 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid, const char* apPass,
   drawWifiArcsFrame(animStep_);
 
   drawCenteredText("Join WiFi", 21, muted);
-  drawCenteredText("Password", 32, cream);
-  drawCenteredText(apPass, 43, mint);
+  drawCenteredText("Spotify", 32, mint);
+  drawCenteredText("Matrix", 42, mint);
   matrix_->setCursor(0, 53);
   matrix_->setTextColor(muted);
   matrix_->print("192.168.4.1");
   unlock();
+}
+
+// Version-2 QR (25 modules, 50 px) inside a double rounded rim on a dark background.
+// Shared by the Wi-Fi join QR (blue) and the Spotify setup QR (green) so they look identical.
+void DisplayManager::drawFramedQr(const char* payload, uint16_t rim, uint16_t innerRim, uint16_t bg) {
+  QRCode qrcode;
+  uint8_t qrcodeBytes[qrcode_getBufferSize(2)];
+  qrcode_initText(&qrcode, qrcodeBytes, 2, ECC_LOW, payload);
+
+  matrix_->fillScreen(bg);
+  matrix_->drawRoundRect(0, 0, 64, 64, 7, rim);
+  matrix_->drawRoundRect(1, 1, 62, 62, 6, innerRim);
+  matrix_->fillRoundRect(3, 3, 58, 58, 4, matrix_->color565(155, 155, 155));
+
+  const int scale = 2;
+  const int offset = (64 - (qrcode.size * scale)) / 2;
+  for (uint8_t y = 0; y < qrcode.size; ++y) {
+    for (uint8_t x = 0; x < qrcode.size; ++x) {
+      if (qrcode_getModule(&qrcode, x, y)) {
+        matrix_->fillRect(offset + x * scale, offset + y * scale, scale, scale, 0);
+      }
+    }
+  }
 }
 
 void DisplayManager::showQrSetupScreen(const String& setupUrl, const String& ipText, bool showTextFallback) {
@@ -702,27 +712,20 @@ void DisplayManager::showQrSetupScreen(const String& setupUrl, const String& ipT
     return;
   }
 
-  const uint8_t qrVersion = (setupUrl.length() <= 31) ? 2 : 3;
-  QRCode qrcode;
-  uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
-  qrcode_initText(&qrcode, qrcodeBytes, qrVersion, ECC_LOW, setupUrl.c_str());
-
-  uint16_t qrWhite = matrix_->color565(155, 155, 155);
-  uint16_t mintRim = matrix_->color565(30, 195, 90);
-  uint16_t darkBg  = matrix_->color565(10, 28, 16);
-
-  if (qrVersion == 2) {
-    matrix_->fillScreen(darkBg);
-    matrix_->drawRoundRect(0, 0, 64, 64, 7, mintRim);
-    matrix_->drawRoundRect(1, 1, 62, 62, 6, matrix_->color565(18, 95, 45));
-    matrix_->fillRoundRect(3, 3, 58, 58, 4, qrWhite);
-  } else {
-    matrix_->fillScreen(qrWhite);
+  if (setupUrl.length() <= 31) {
+    drawFramedQr(setupUrl.c_str(), matrix_->color565(30, 195, 90),  // green rim
+                 matrix_->color565(18, 95, 45), matrix_->color565(10, 28, 16));
+    unlock();
+    return;
   }
 
+  // Longer URL needs a version-3 QR, which fills the panel: no room for the frame
+  QRCode qrcode;
+  uint8_t qrcodeBytes[qrcode_getBufferSize(3)];
+  qrcode_initText(&qrcode, qrcodeBytes, 3, ECC_LOW, setupUrl.c_str());
+  matrix_->fillScreen(matrix_->color565(155, 155, 155));
   const int scale = 2;
   const int offset = (64 - (qrcode.size * scale)) / 2;
-
   for (uint8_t y = 0; y < qrcode.size; ++y) {
     for (uint8_t x = 0; x < qrcode.size; ++x) {
       if (qrcode_getModule(&qrcode, x, y)) {

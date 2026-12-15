@@ -2,9 +2,13 @@
 #include "config.h"
 
 #include <ArduinoJson.h>
-#include <DNSServer.h>
+#include <WiFiUdp.h>
+#include <lwip/sockets.h>
 #include <ESPmDNS.h>
 #include <WiFi.h>
+#include <esp_netif.h>
+#include <esp_wifi.h>
+#include <dhcpserver/dhcpserver.h>
 #include <algorithm>
 #include <vector>
 
@@ -17,6 +21,10 @@ namespace {
   constexpr uint32_t kSuccessLingerMs       = 6000;  // Keep the hotspot up so the phone can see "Connected!"
   constexpr uint32_t kSavedRetryIntervalMs  = 45000; // Retry saved Wi-Fi this often while the portal is idle
   constexpr uint32_t kOopsDisplayMs         = 3000;
+  // WebServer serves one connection at a time and waits up to 5 s (HTTP_MAX_DATA_WAIT, not
+  // overridable) for it to send a request. Phones open idle connections when they join, which
+  // stalled iOS's captive check until it gave up. Real requests arrive within milliseconds.
+  constexpr uint32_t kIdleConnDropMs        = 800;
 
   enum class FailKind : uint8_t { PASSWORD, NOT_FOUND, WEAK_SIGNAL, REJECTED, OTHER };
 
@@ -74,6 +82,98 @@ namespace {
   };
 
   // With switchToSta=false the scan runs in the current mode (AP+STA), so the setup hotspot stays up.
+  // Answers every A query with the frame's IP so phones' captive-portal checks land on the setup page.
+  // Replaces Arduino's DNSServer, which ignores any query with an additional record (ARCount != 0).
+  // Current iOS and Android always add an EDNS0 OPT record, so DNSServer sent them an empty reply,
+  // the phone couldn't resolve captive.apple.com, and the setup popup never appeared.
+  class CaptiveDns {
+  public:
+    bool begin(const IPAddress& ip) {
+      ip_ = ip;
+      return udp_.begin(53) == 1;
+    }
+    void stop() { udp_.stop(); }
+
+    // Answers one query; returns false when none was waiting
+    bool process() {
+      if (udp_.parsePacket() <= 0) return false;
+      int n = udp_.read(buf_, sizeof(buf_));
+      if (n < 12) return true;
+
+      bool isResponse = buf_[2] & 0x80;
+      uint8_t opcode = (buf_[2] >> 3) & 0x0F;
+      uint16_t qdCount = (buf_[4] << 8) | buf_[5];
+      if (isResponse || opcode != 0 || qdCount < 1) return true;
+
+      // First question's name; any OPT/additional records after it are ignored
+      int p = 12;
+      String name;
+      while (p < n && buf_[p] != 0) {
+        uint8_t len = buf_[p];
+        if ((len & 0xC0) || p + 1 + len > n) return true; // no compression in questions; bounds check
+        if (name.length()) name += '.';
+        for (int i = 0; i < len; ++i) name += static_cast<char>(buf_[p + 1 + i]);
+        p += 1 + len;
+      }
+      if (p + 5 > n) return true;
+      uint16_t qtype = (buf_[p + 1] << 8) | buf_[p + 2];
+      int questionEnd = p + 5;
+
+      // A/ANY get our address; AAAA etc. get an empty NOERROR so the phone falls back to IPv4
+      bool answer = (qtype == 1 || qtype == 255);
+      uint8_t out[sizeof(buf_) + 16];
+      memcpy(out, buf_, questionEnd);
+      out[2] = 0x84 | (buf_[2] & 0x01); // response, authoritative, keep RD
+      out[3] = 0x00;                    // NOERROR
+      out[4] = 0; out[5] = 1;           // 1 question
+      out[6] = 0; out[7] = answer ? 1 : 0;
+      out[8] = out[9] = out[10] = out[11] = 0; // no authority/additional (drop the OPT record)
+      int o = questionEnd;
+      if (answer) {
+        const uint8_t rr[] = {0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 60, 0, 4}; // ->name, A, IN, TTL 60s, 4 bytes
+        memcpy(out + o, rr, sizeof(rr));
+        o += sizeof(rr);
+        for (int i = 0; i < 4; ++i) out[o++] = ip_[i];
+      }
+      udp_.beginPacket(udp_.remoteIP(), udp_.remotePort());
+      udp_.write(out, o);
+      udp_.endPacket();
+
+      if (qtype == 1 && name != lastLogged_) {
+        lastLogged_ = name;
+        Serial.printf("[DNS] %s -> %s\n", name.c_str(), ip_.toString().c_str());
+      }
+      return true;
+    }
+
+  private:
+    WiFiUDP udp_;
+    IPAddress ip_;
+    uint8_t buf_[512];
+    String lastLogged_;
+  };
+
+  // Make the hotspot's DHCP server hand out the frame itself as the DNS server. Without this,
+  // in AP+STA mode phones get no usable DNS, so iOS/Android can't run their captive-portal
+  // check over Wi-Fi and the setup page never pops up (typing 192.168.4.1 still works).
+  void offerHotspotAsDns(const IPAddress& apIp) {
+    esp_netif_t* ap = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+    if (!ap) {
+      Serial.println("[Portal] No AP netif; can't set DHCP DNS");
+      return;
+    }
+    esp_netif_dhcps_stop(ap);
+    esp_netif_dns_info_t dns = {};
+    dns.ip.type = ESP_IPADDR_TYPE_V4;
+    dns.ip.u_addr.ip4.addr = static_cast<uint32_t>(apIp);
+    esp_err_t e1 = esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns);
+    dhcps_offer_t offer = OFFER_DNS;
+    esp_err_t e2 = esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer));
+    esp_err_t e3 = esp_netif_dhcps_start(ap);
+    Serial.printf("[Portal] DHCP now offers DNS %s (set=%d offer=%d start=%d)\n",
+                  apIp.toString().c_str(), e1, e2, e3);
+  }
+
   std::vector<ScannedNet> scanNearby24Ghz(bool switchToSta) {
     if (switchToSta) {
       WiFi.persistent(false);
@@ -251,6 +351,19 @@ bool PortalServer::connectWifi(bool forceCaptivePortal) {
   if (!eventRegistered) {
     eventRegistered = true;
     WiFi.onEvent([](WiFiEvent_t event, WiFiEventInfo_t info) {
+      if (event == ARDUINO_EVENT_WIFI_AP_STACONNECTED) {
+        Serial.println("[Portal] Phone joined hotspot");
+      } else if (event == ARDUINO_EVENT_WIFI_AP_STADISCONNECTED) {
+        Serial.println("[Portal] Phone left hotspot");
+      } else if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
+        Serial.println("[Radio] STA associated");
+      } else if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
+        Serial.printf("[Radio] STA disconnected reason=%u\n", info.wifi_sta_disconnected.reason);
+      } else if (event == ARDUINO_EVENT_WIFI_SCAN_DONE) {
+        Serial.println("[Radio] scan done");
+      } else if (event == ARDUINO_EVENT_WIFI_AP_STAIPASSIGNED) {
+        Serial.printf("[Portal] Phone got IP " IPSTR "\n", IP2STR(&info.wifi_ap_staipassigned.ip));
+      }
       if (event == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) {
         uint8_t reason = info.wifi_sta_disconnected.reason;
         if (reason != WIFI_REASON_ASSOC_LEAVE) {
@@ -304,26 +417,27 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   delay(100);
   configureStaRadio();
   WiFi.setAutoReconnect(false);
-  // WPA2 so the home Wi-Fi password isn't sent in the clear. Generated after the radio is on,
-  // so esp_random() draws from the hardware RNG.
-  const String apPass = setupHotspotPassword();
+  // Open hotspot (no password) so the join QR is small enough to match the Spotify QR's framed
+  // look. Trade-off chosen by the builder: the home Wi-Fi password typed during setup crosses
+  // this open link unencrypted. Clear any hotspot password left by older firmware.
+  if (prefs_.isKey("ap_pass")) prefs_.remove("ap_pass");
   WiFi.softAPConfig(apIp, apIp, subnet);
-  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID, apPass.c_str());
+  bool apStarted = WiFi.softAP(PortalConfig::AP_SSID);
   delay(150);
+  offerHotspotAsDns(apIp);
   Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
                 PortalConfig::AP_SSID,
                 apStarted ? 1 : 0,
                 WiFi.softAPIP().toString().c_str(),
                 static_cast<unsigned>(networks.size()));
 
-  DNSServer dns;
-  dns.setErrorReplyCode(DNSReplyCode::NoError);
-  dns.start(53, "*", apIp);
+  CaptiveDns dns;
+  if (!dns.begin(apIp)) Serial.println("[Portal] DNS responder failed to bind port 53");
 
-  // The matrix alternates between the hotspot password and a scan-to-join Wi-Fi QR code
+  // The matrix alternates between a scan-to-join Wi-Fi QR code and the hotspot name + address
   bool showingJoinQr = true;
   uint32_t lastScreenFlipMs = millis();
-  display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+  display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
 
   WebServer apServer(80);
 
@@ -401,6 +515,8 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   };
 
   auto sendSetupPage = [&]() {
+    Serial.printf("[Portal] HTTP %s %s%s\n", apServer.method() == HTTP_POST ? "POST" : "GET",
+                  apServer.hostHeader().c_str(), apServer.uri().c_str());
     String page;
     page.reserve(5800);
     page += "<!DOCTYPE html><html lang='en'><head><meta charset='UTF-8'/>"
@@ -563,10 +679,34 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
 
   apServer.begin();
 
+  int idleFd = -1;
+  uint32_t idleFdSinceMs = 0;
+
   while (true) {
-    dns.processNextRequest();
+    // Clear the DNS backlog: a phone fires dozens of lookups the moment it joins
+    for (int i = 0; i < 16 && dns.process(); ++i) {}
+
+    // Close a connection that has sent nothing for kIdleConnDropMs so the next one
+    // (often iOS's captive check) is served at once. shutdown() rather than stop():
+    // client() returns a copy that shares the socket, so stop() wouldn't close it.
+    {
+      WiFiClient c = apServer.client();
+      int fd = c.fd();
+      if (fd < 0) {
+        idleFd = -1;
+      } else if (fd != idleFd) {
+        idleFd = fd;
+        idleFdSinceMs = millis();
+      } else if (c.available() == 0 && millis() - idleFdSinceMs >= kIdleConnDropMs) {
+        shutdown(fd, SHUT_RDWR);
+        idleFd = -1;
+        Serial.println("[Portal] Dropped idle HTTP connection");
+      }
+    }
+
     apServer.handleClient();
     display_.tick(); // Keep cute pulsing pixel Wi-Fi arcs animating smoothly!
+
     delay(5);
 
     uint32_t now = millis();
@@ -612,14 +752,14 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
       restoreScreenAtMs = 0;
       showingJoinQr = true;
       lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
     }
 
     if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
         now - lastScreenFlipMs >= (showingJoinQr ? PortalConfig::SETUP_QR_SHOW_MS : PortalConfig::SETUP_PASS_SHOW_MS)) {
       showingJoinQr = !showingJoinQr;
       lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, apPass.c_str(), showingJoinQr);
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
     }
 
     // Saved network exists but wasn't reachable at boot (often the router is still starting
@@ -647,20 +787,6 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   }
   Serial.printf("[Portal] Leaving setup (%s)\n", savedJoined ? "saved network came back" : "new network");
   return true;
-}
-
-String PortalServer::setupHotspotPassword() {
-  String pass = prefs_.getString("ap_pass", "");
-  if (pass.length() == 8) return pass;
-
-  // No 0/O, 1/l/I so it is easy to read off the LEDs and type on a phone
-  static const char kAlphabet[] = "abcdefghjkmnpqrstuvwxyz23456789";
-  pass = "";
-  for (int i = 0; i < 8; ++i) {
-    pass += kAlphabet[esp_random() % (sizeof(kAlphabet) - 1)];
-  }
-  prefs_.putString("ap_pass", pass); // Kept across "Change Wi-Fi"; a factory reset makes a new one
-  return pass;
 }
 
 bool PortalServer::recoverLostWifi() {
