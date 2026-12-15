@@ -193,6 +193,11 @@ void loop() {
     }
   }
 
+  if (g_spotify.isAuthExchangePending()) {
+    delay(10);
+    return;
+  }
+
   if (!g_spotify.isAuthorized() || !g_spotify.isClientIdConfigured()) {
     if (!g_showingQrScreen) {
       enterQrSetupView();

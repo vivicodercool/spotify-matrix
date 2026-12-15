@@ -441,6 +441,15 @@ void PortalServer::beginHttpServer(std::function<void()> onAuthSuccess) {
 
 void PortalServer::handleClient() {
   server_.handleClient();
+
+  if (spotify_.isAuthExchangePending() && (millis() - authQueuedAtMs_ >= 120)) {
+    String err;
+    if (spotify_.processPendingAuthExchange(err)) {
+      if (onAuthSuccess_) onAuthSuccess_();
+    } else {
+      display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
+    }
+  }
 }
 
 String PortalServer::htmlEscape(const String& s) {
@@ -494,6 +503,9 @@ void PortalServer::handleRoot() {
             "<form method='POST' action='/client-id' style='margin-top:8px;'>"
             "<input type='text' name='cid' placeholder='Client ID' required/>"
             "<button class='btn' type='submit'>Save</button></form></div>";
+  } else if (spotify_.isAuthExchangePending()) {
+    html += "<div class='box' style='text-align:center;color:#5ef092;font-weight:700;'>Linking Spotify…</div>"
+            "<script>setTimeout(function(){location.reload();},1800);</script>";
   } else if (!spotify_.isAuthorized()) {
     html += "<a class='btn' href='/login'>Connect Spotify</a>";
   } else {
@@ -573,22 +585,19 @@ void PortalServer::handleCallback() {
   String state = server_.arg("state");
   String err;
 
-  if (code.isEmpty()) {
-    server_.send(400, "text/plain", "Missing authorization code.");
-    return;
-  }
-
-  display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
-
-  if (spotify_.exchangeAuthCode(code, state, true, err)) {
-    if (onAuthSuccess_) onAuthSuccess_();
-    server_.sendHeader("Location", "/");
-    server_.send(302, "text/plain", "Connected!");
-  } else {
+  if (spotify_.queueAuthExchange(code, state, true, err)) {
+    if (!spotify_.isAuthorized()) {
+      authQueuedAtMs_ = millis();
+      display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
+    }
+  } else if (!spotify_.isAuthorized()) {
     display_.showQrSetupScreen(localSetupUrl(), localIpString(), false);
-    server_.sendHeader("Location", "/");
-    server_.send(302, "text/plain", err);
   }
+
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.sendHeader("Connection", "close");
+  server_.sendHeader("Location", "/");
+  server_.send(302, "text/plain", "");
 }
 
 void PortalServer::handleManualCode() {
@@ -605,9 +614,14 @@ void PortalServer::handleManualCode() {
   }
 
   String err;
-  if (!input.isEmpty() && spotify_.exchangeAuthCode(input, "", false, err)) {
-    if (onAuthSuccess_) onAuthSuccess_();
+  if (!input.isEmpty() && spotify_.queueAuthExchange(input, "", false, err)) {
+    if (!spotify_.isAuthorized()) {
+      authQueuedAtMs_ = millis();
+      display_.showStatusMessage("YAY!", "Linking", "Spotify...", 0x1DB9);
+    }
   }
+  server_.sendHeader("Cache-Control", "no-store");
+  server_.sendHeader("Connection", "close");
   server_.sendHeader("Location", "/");
   server_.send(302, "text/plain", "");
 }

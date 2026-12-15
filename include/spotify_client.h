@@ -42,6 +42,9 @@ public:
 
   // PKCE Authorization Flow
   String buildAuthorizeUrl(const String& localIp);
+  bool queueAuthExchange(const String& code, const String& state, bool requireStateMatch, String& outError);
+  bool isAuthExchangePending() const { return authExchangePending_; }
+  bool processPendingAuthExchange(String& outError);
   bool exchangeAuthCode(const String& code, const String& state, bool requireStateMatch, String& outError);
 
   // Fast Persistent-TLS Polling & Image Download
@@ -74,6 +77,11 @@ private:
 
   String pkceVerifier_;
   String expectedState_;
+  bool authExchangePending_ = false;
+  bool pendingRequireState_ = true;
+  String pendingAuthCode_;
+  String pendingAuthState_;
+  String lastHandledAuthCode_;
 
   NowPlayingInfo current_;
   String displayedImageUrl_;

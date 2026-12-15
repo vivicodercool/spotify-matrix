@@ -191,6 +191,10 @@ String SpotifyClient::buildAuthorizeUrl(const String& localIp) {
   pkceVerifier_ = generateCodeVerifier();
   String challenge = computeCodeChallengeS256(pkceVerifier_);
   expectedState_ = localIp + ":" + generateHexNonce();
+  authExchangePending_ = false;
+  pendingAuthCode_ = "";
+  pendingAuthState_ = "";
+  lastHandledAuthCode_ = "";
 
   if (prefs_) {
     prefs_->putString("pkce_ver", pkceVerifier_);
@@ -208,50 +212,113 @@ String SpotifyClient::buildAuthorizeUrl(const String& localIp) {
   return url;
 }
 
-bool SpotifyClient::exchangeAuthCode(const String& code, const String& state, bool requireStateMatch, String& outError) {
+bool SpotifyClient::queueAuthExchange(const String& code, const String& state, bool requireStateMatch, String& outError) {
+  if (code.isEmpty()) {
+    outError = "Missing authorization code.";
+    lastError_ = outError;
+    return false;
+  }
+  // Idempotent guard: if callback.html auto-redirect AND a manual button tap both deliver the same code,
+  // ignore the duplicate cleanly instead of failing CSRF/PKCE state!
+  if (code == lastHandledAuthCode_ && (authExchangePending_ || isAuthorized())) {
+    return true;
+  }
   if (!isClientIdConfigured()) {
-    outError = "Spotify Client ID is not configured yet.";
+    outError = "Spotify Client ID is not configured.";
+    lastError_ = outError;
     return false;
   }
   if (requireStateMatch && (expectedState_.isEmpty() || state != expectedState_)) {
-    outError = "State mismatch (CSRF check). Please tap Connect with Spotify again.";
+    outError = "Session expired — tap Connect Spotify again.";
+    lastError_ = outError;
     return false;
   }
   if (pkceVerifier_.isEmpty()) {
-    outError = "Missing PKCE verifier. Please start login from the Matrix setup page.";
+    outError = "Missing PKCE session — tap Connect Spotify again.";
+    lastError_ = outError;
+    return false;
+  }
+
+  pendingAuthCode_     = code;
+  pendingAuthState_    = state;
+  pendingRequireState_ = requireStateMatch;
+  lastHandledAuthCode_ = code;
+  authExchangePending_ = true;
+  lastError_           = "";
+  return true;
+}
+
+bool SpotifyClient::processPendingAuthExchange(String& outError) {
+  if (!authExchangePending_) return false;
+  String code  = pendingAuthCode_;
+  String state = pendingAuthState_;
+  bool reqState = pendingRequireState_;
+
+  authExchangePending_ = false;
+  pendingAuthCode_     = "";
+  pendingAuthState_    = "";
+
+  return exchangeAuthCode(code, state, reqState, outError);
+}
+
+bool SpotifyClient::exchangeAuthCode(const String& code, const String& state, bool requireStateMatch, String& outError) {
+  if (!isClientIdConfigured()) {
+    outError = "Spotify Client ID is not configured yet.";
+    lastError_ = outError;
+    return false;
+  }
+  if (requireStateMatch && (expectedState_.isEmpty() || state != expectedState_)) {
+    outError = "Session expired — tap Connect Spotify again.";
+    lastError_ = outError;
+    return false;
+  }
+  if (pkceVerifier_.isEmpty()) {
+    outError = "Missing PKCE verifier — tap Connect Spotify again.";
+    lastError_ = outError;
     return false;
   }
 
   // Free persistent API TLS buffers first so only one ~40KB mbedTLS context exists in internal SRAM
   resetApiConnection();
 
-  WiFiClientSecure client;
-  client.setInsecure();
-  client.setTimeout(6);
-  client.setHandshakeTimeout(6);
-
-  HTTPClient http;
-  http.setConnectTimeout(5000);
-  http.setTimeout(6000);
-  if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
-    outError = "Could not connect to accounts.spotify.com.";
-    return false;
-  }
-
-  http.addHeader("Content-Type", "application/x-www-form-urlencoded");
   String body = "client_id=" + urlEncode(getClientId());
   body += "&grant_type=authorization_code";
   body += "&code=" + urlEncode(code);
   body += "&redirect_uri=" + urlEncode(String(SPOTIFY_REDIRECT_URI));
   body += "&code_verifier=" + urlEncode(pkceVerifier_);
 
-  Serial.printf("[Diag +%lums] refreshAccessToken: POST /api/token...\n", millis());
-  uint32_t tRef0 = millis();
-  int status = http.POST(body);
-  String payload = http.getString();
-  http.end();
-  Serial.printf("[Diag +%lums] refreshAccessToken: status=%d (%lums)\n",
-                millis(), status, millis() - tRef0);
+  int status = -1;
+  String payload;
+
+  for (int attempt = 0; attempt < 3; ++attempt) {
+    WiFiClientSecure client;
+    client.setInsecure();
+    client.setTimeout(5);
+    client.setHandshakeTimeout(5);
+
+    HTTPClient http;
+    http.setReuse(false);
+    http.setConnectTimeout(3500);
+    http.setTimeout(5000);
+    if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
+      outError = "Could not connect to accounts.spotify.com.";
+      lastError_ = outError;
+      return false;
+    }
+
+    http.addHeader("Content-Type", "application/x-www-form-urlencoded");
+    Serial.printf("[Diag +%lums] exchangeAuthCode: POST /api/token (try %d)...\n", millis(), attempt + 1);
+    uint32_t t0 = millis();
+    status = http.POST(body);
+    if (status > 0) {
+      payload = http.getString();
+    }
+    http.end();
+    client.stop();
+    Serial.printf("[Diag +%lums] exchangeAuthCode: status=%d (%lums)\n", millis(), status, millis() - t0);
+    if (status > 0) break; // Got an HTTP response (200 or 4xx); only retry on TLS/socket error (status <= 0)
+    delay(200);
+  }
 
   JsonDocument doc;
   DeserializationError err = deserializeJson(doc, payload);

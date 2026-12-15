@@ -110,20 +110,16 @@
 </head>
 <body>
   <div class="card">
-    <div class="pill">&#10024; Spotify Authorized</div>
     <div class="vinyl" aria-hidden="true"><div class="vlabel"><div class="vhole"></div></div></div>
-    <h1 id="title">Sending to Your Frame…</h1>
-    <p id="desc">Finishing the handshake with your 64x64 Album Frame over home Wi-Fi.</p>
+    <h1 id="title">Connecting Frame…</h1>
+    <p id="desc" class="hidden"></p>
 
     <div id="errorBox" class="error hidden"></div>
 
-    <a id="continueBtn" class="btn hidden" href="#">Finish Connecting Frame &rarr;</a>
+    <a id="continueBtn" class="btn hidden" href="#" onclick="this.textContent='Opening Frame…';this.style.opacity='.75';">Open Frame &rarr;</a>
 
     <details id="fallbackBox" class="hidden">
-      <summary>Didn't open automatically?</summary>
-      <p style="margin-top:10px;margin-bottom:6px;">
-        Make sure your phone is on the same home Wi-Fi as your frame, then tap the green button above—or paste this code into your frame's page:
-      </p>
+      <summary>Manual code</summary>
       <input id="manualCode" type="text" readonly onclick="this.select();" />
     </details>
   </div>

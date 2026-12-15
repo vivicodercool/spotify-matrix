@@ -26,6 +26,7 @@ private:
   Preferences& prefs_;
   WebServer server_{80};
   std::function<void()> onAuthSuccess_;
+  uint32_t authQueuedAtMs_ = 0;
 
   bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
   bool runCaptiveWifiSetup();
