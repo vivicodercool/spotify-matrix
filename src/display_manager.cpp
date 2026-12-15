@@ -109,7 +109,7 @@ void DisplayManager::drawMusicNoteSprite(int16_t x, int16_t y, uint16_t color) {
 
 void DisplayManager::drawHeartSprite(int16_t x, int16_t y, uint16_t color) {
   if (!matrix_) return;
-  // Tiny 7x6 pixel heart
+  // Tiny 7x6 pixel heart (used on boot splash)
   matrix_->drawFastHLine(x + 1, y, 2, color);
   matrix_->drawFastHLine(x + 4, y, 2, color);
   matrix_->drawFastHLine(x, y + 1, 7, color);
@@ -117,6 +117,28 @@ void DisplayManager::drawHeartSprite(int16_t x, int16_t y, uint16_t color) {
   matrix_->drawFastHLine(x + 1, y + 3, 5, color);
   matrix_->drawFastHLine(x + 2, y + 4, 3, color);
   matrix_->drawPixel(x + 3, y + 5, color);
+}
+
+void DisplayManager::drawLargeHeartSprite(int16_t x, int16_t y, uint16_t color, uint16_t shineColor) {
+  if (!matrix_) return;
+  // Plump 11x10 pixel-art heart with specular shine
+  matrix_->drawFastHLine(x + 1, y,     3, color);
+  matrix_->drawFastHLine(x + 7, y,     3, color);
+  matrix_->drawFastHLine(x,     y + 1, 5, color);
+  matrix_->drawFastHLine(x + 6, y + 1, 5, color);
+  matrix_->drawFastHLine(x,     y + 2, 11, color);
+  matrix_->drawFastHLine(x,     y + 3, 11, color);
+  matrix_->drawFastHLine(x,     y + 4, 11, color);
+  matrix_->drawFastHLine(x + 1, y + 5, 9, color);
+  matrix_->drawFastHLine(x + 2, y + 6, 7, color);
+  matrix_->drawFastHLine(x + 3, y + 7, 5, color);
+  matrix_->drawFastHLine(x + 4, y + 8, 3, color);
+  matrix_->drawPixel(x + 5,     y + 9, color);
+
+  // Cute top-left pixel highlight
+  matrix_->drawPixel(x + 2, y + 2, shineColor);
+  matrix_->drawPixel(x + 3, y + 2, shineColor);
+  matrix_->drawPixel(x + 2, y + 3, shineColor);
 }
 
 void DisplayManager::drawSunSprite(int16_t cx, int16_t cy, uint16_t color) {
@@ -167,6 +189,42 @@ void DisplayManager::drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep) 
   matrix_->fillCircle(cx, cy, 4, labelCoral);
   matrix_->drawCircle(cx, cy, 2, labelInner);
   matrix_->drawPixel(cx, cy, 0); // Spindle hole
+}
+
+void DisplayManager::drawLargeVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep) {
+  if (!matrix_) return;
+  uint16_t discDark   = matrix_->color565(22, 24, 32);
+  uint16_t discRim    = matrix_->color565(60, 66, 86);
+  uint16_t grooveCol  = matrix_->color565(35, 39, 52);
+  uint16_t sheen      = matrix_->color565(105, 118, 150);
+  uint16_t labelCoral = matrix_->color565(255, 105, 135);
+  uint16_t labelInner = matrix_->color565(255, 195, 120);
+
+  // 37x37 vinyl disc (r = 18)
+  matrix_->fillCircle(cx, cy, 18, discDark);
+  matrix_->drawCircle(cx, cy, 18, discRim);
+  matrix_->drawCircle(cx, cy, 14, grooveCol);
+  matrix_->drawCircle(cx, cy, 10, grooveCol);
+
+  // Smooth 8-angle rotating light sheen across the grooves
+  float angle = (static_cast<float>(angleStep & 0x07) * 3.14159265f) / 4.0f;
+  float cs = cosf(angle);
+  float sn = sinf(angle);
+  int16_t x1 = cx + static_cast<int16_t>(roundf(cs * 8.0f));
+  int16_t y1 = cy + static_cast<int16_t>(roundf(sn * 8.0f));
+  int16_t x2 = cx + static_cast<int16_t>(roundf(cs * 16.0f));
+  int16_t y2 = cy + static_cast<int16_t>(roundf(sn * 16.0f));
+  int16_t x3 = cx - static_cast<int16_t>(roundf(cs * 8.0f));
+  int16_t y3 = cy - static_cast<int16_t>(roundf(sn * 8.0f));
+  int16_t x4 = cx - static_cast<int16_t>(roundf(cs * 16.0f));
+  int16_t y4 = cy - static_cast<int16_t>(roundf(sn * 16.0f));
+  matrix_->drawLine(x1, y1, x2, y2, sheen);
+  matrix_->drawLine(x3, y3, x4, y4, sheen);
+
+  // Rich coral/peach center label + spindle hole
+  matrix_->fillCircle(cx, cy, 6, labelCoral);
+  matrix_->drawCircle(cx, cy, 3, labelInner);
+  matrix_->fillCircle(cx, cy, 1, 0);
 }
 
 void DisplayManager::showBrightnessOverlay(uint8_t brightness) {
@@ -389,15 +447,17 @@ void DisplayManager::showQrSetupScreen(const String& setupUrl, const String& ipT
 void DisplayManager::drawWaitingVinylFrame(uint8_t step) {
   if (!matrix_) return;
 
-  // Clear upper animation stage while keeping rounded border & bottom caption flicker-free
-  matrix_->fillRect(4, 4, 56, 40, 0);
+  // Clear interior stage while keeping rounded border intact
+  matrix_->fillRect(4, 4, 56, 56, 0);
 
-  // Spinning vinyl record + cute jumping heart
-  drawVinylSprite(26, 24, step);
+  // Big 37x37 spinning vinyl record + plump 11x10 jumping heart
+  drawLargeVinylSprite(24, 33, step);
 
-  static const int8_t heartBounce[8] = {0, -2, -4, -5, -4, -2, 0, 0};
-  int16_t hy = 22 + heartBounce[step & 0x07];
-  drawHeartSprite(43, hy, matrix_->color565(255, 110, 145));
+  static const int8_t heartBounce[8] = {0, -3, -5, -7, -5, -3, 0, 0};
+  int16_t hy = 21 + heartBounce[step & 0x07];
+  drawLargeHeartSprite(46, hy,
+                       matrix_->color565(255, 105, 145),
+                       matrix_->color565(255, 215, 228));
 }
 
 void DisplayManager::showWaitingForMusicScreen() {
@@ -407,16 +467,7 @@ void DisplayManager::showWaitingForMusicScreen() {
   matrix_->fillScreen(0);
 
   uint16_t border = matrix_->color565(24, 75, 45);
-  uint16_t cream  = matrix_->color565(235, 225, 210);
-
   matrix_->drawRoundRect(0, 0, 64, 64, 7, border);
-
-  // Move "PLAY" in by 1px (x=3) with symmetric 2px margins on both sides (x=3..25, x=32..60)
-  matrix_->setTextColor(cream);
-  matrix_->setCursor(3, 49);
-  matrix_->print("PLAY");
-  matrix_->setCursor(32, 49);
-  matrix_->print("MUSIC");
 
   animMode_ = AnimMode::WAITING_VINYL;
   animStep_ = 0;
