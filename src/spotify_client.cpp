@@ -602,21 +602,18 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
   if (chosenUrl.isEmpty()) chosenUrl = fallbackUrl;
   current_.imageUrl64 = chosenUrl;
 
-  if (isPlaying) {
-    lastActivePlayMs_ = millis();
-    uint32_t remainingMs = (current_.durationMs > current_.progressMs)
-                             ? (current_.durationMs - current_.progressMs)
-                             : 30000;
-    nextPollAtMs_ = millis() + ((remainingMs <= 7000)
-                                  ? PollConfig::POLL_NEAR_TRACK_END_MS
-                                  : PollConfig::POLL_ACTIVE_PLAYING_MS);
-  } else {
+  if (!isPlaying) {
     nextPollAtMs_ = millis() + computeIdlePollDelayMs();
-    if ((millis() - lastActivePlayMs_) >= PollConfig::SLEEP_AFTER_IDLE_MS) {
-      displayedImageUrl_ = "";
-      return PollResult::IDLE_PAUSED;
-    }
+    return PollResult::IDLE_PAUSED;
   }
+
+  lastActivePlayMs_ = millis();
+  uint32_t remainingMs = (current_.durationMs > current_.progressMs)
+                           ? (current_.durationMs - current_.progressMs)
+                           : 30000;
+  nextPollAtMs_ = millis() + ((remainingMs <= 7000)
+                                ? PollConfig::POLL_NEAR_TRACK_END_MS
+                                : PollConfig::POLL_ACTIVE_PLAYING_MS);
 
   if (!chosenUrl.isEmpty() && chosenUrl != displayedImageUrl_) {
     // Release API TLS socket before opening CDN TLS socket so two 40KB mbedTLS sessions
@@ -625,7 +622,7 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     return PollResult::NEW_COVER_READY;
   }
 
-  return isPlaying ? PollResult::NO_CHANGE : PollResult::IDLE_PAUSED;
+  return PollResult::NO_CHANGE;
 }
 
 bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* outLen) {

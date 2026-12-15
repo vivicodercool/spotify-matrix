@@ -247,19 +247,16 @@ void loop() {
 
       case PollResult::NO_CHANGE:
         g_waitingForFirstSong = false;
-        if (g_display.isSleeping()) {
+        if (g_display.isSleeping() || g_display.isShowingWaitingScreen()) {
           g_display.redrawCachedCover();
         }
         break;
 
-      case PollResult::IDLE_PAUSED: {
-        uint32_t idleMs = millis() - g_spotify.lastActivePlayMs();
-        if (idleMs >= PollConfig::SLEEP_AFTER_IDLE_MS) {
-          g_waitingForFirstSong = false;
-          g_display.sleepDisplay();
-        }
+      case PollResult::IDLE_PAUSED:
+        // Whenever music is paused or idle, keep the vinyl record always spinning & heart always jumping!
+        g_waitingForFirstSong = true;
+        g_display.showWaitingForMusicScreen();
         break;
-      }
 
       case PollResult::NEEDS_AUTH:
         enterQrSetupView();
