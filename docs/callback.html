@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Spotify Album Matrix — Authorization</title>
+  <style>
+    :root {
+      --bg: #121212;
+      --card: #181818;
+      --green: #1DB954;
+      --green-hover: #1ed760;
+      --text: #FFFFFF;
+      --muted: #B3B3B3;
+      --danger: #E91429;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      background: var(--bg);
+      color: var(--text);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+    .card {
+      width: 100%;
+      max-width: 420px;
+      background: var(--card);
+      border-radius: 16px;
+      padding: 28px 24px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+      border: 1px solid #282828;
+    }
+    .grid-icon {
+      width: 48px;
+      height: 48px;
+      margin: 0 auto 16px;
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 4px;
+    }
+    .grid-icon span {
+      border-radius: 3px;
+      background: var(--green);
+    }
+    .grid-icon span:nth-child(2n) { opacity: 0.55; }
+    h1 {
+      font-size: 1.3rem;
+      margin: 0 0 10px;
+    }
+    p {
+      color: var(--muted);
+      font-size: 0.95rem;
+      line-height: 1.45;
+      margin: 0 0 22px;
+    }
+    .btn {
+      display: inline-block;
+      width: 100%;
+      padding: 14px 20px;
+      border-radius: 999px;
+      background: var(--green);
+      color: #000;
+      font-weight: 700;
+      font-size: 1rem;
+      text-decoration: none;
+      border: none;
+      cursor: pointer;
+    }
+    .btn:hover { background: var(--green-hover); }
+    .error {
+      color: #ff8a93;
+      background: rgba(233, 20, 41, 0.14);
+      border: 1px solid rgba(233, 20, 41, 0.4);
+      border-radius: 10px;
+      padding: 12px;
+      font-size: 0.9rem;
+      margin-bottom: 16px;
+    }
+    details {
+      margin-top: 20px;
+      text-align: left;
+      font-size: 0.85rem;
+      color: var(--muted);
+    }
+    summary { cursor: pointer; text-align: center; }
+    input {
+      width: 100%;
+      margin-top: 8px;
+      padding: 10px;
+      border-radius: 8px;
+      border: 1px solid #333;
+      background: #0d0d0d;
+      color: #fff;
+      font-family: monospace;
+      font-size: 0.8rem;
+    }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <div class="grid-icon" aria-hidden="true">
+      <span></span><span></span><span></span>
+      <span></span><span></span><span></span>
+      <span></span><span></span><span></span>
+    </div>
+    <h1 id="title">Returning to Your Album Matrix…</h1>
+    <p id="desc">Sending your Spotify authorization back to your MatrixPortal over local Wi-Fi.</p>
+
+    <div id="errorBox" class="error hidden"></div>
+
+    <a id="continueBtn" class="btn hidden" href="#">Tap to Finish Setup on Matrix</a>
+
+    <details id="fallbackBox" class="hidden">
+      <summary>Didn't redirect automatically?</summary>
+      <p style="margin-top:10px;margin-bottom:6px;">
+        Make sure your phone is on the same home Wi-Fi as your Album Matrix, then tap the green button above—or copy this code into your Matrix setup page:
+      </p>
+      <input id="manualCode" type="text" readonly onclick="this.select();" />
+    </details>
+  </div>
+
+  <script>
+    (function () {
+      const params = new URLSearchParams(window.location.search);
+      const code = params.get("code");
+      const state = params.get("state") || "";
+      const err = params.get("error");
+
+      const titleEl = document.getElementById("title");
+      const descEl = document.getElementById("desc");
+      const errEl = document.getElementById("errorBox");
+      const btnEl = document.getElementById("continueBtn");
+      const fallbackEl = document.getElementById("fallbackBox");
+      const manualCodeEl = document.getElementById("manualCode");
+
+      function showError(msg) {
+        titleEl.textContent = "Authorization Incomplete";
+        descEl.textContent = "Scan the QR code on your Album Matrix to try again.";
+        errEl.textContent = msg;
+        errEl.classList.remove("hidden");
+      }
+
+      if (err) {
+        showError("Spotify returned: " + err);
+        return;
+      }
+
+      if (!code) {
+        showError("No authorization code was found in the URL.");
+        return;
+      }
+
+      // state format: "<private-lan-ipv4>:<hex-nonce>"
+      const sep = state.indexOf(":");
+      if (sep === -1) {
+        showError("Invalid state parameter from device.");
+        return;
+      }
+
+      const ip = state.slice(0, sep);
+      const nonce = state.slice(sep + 1);
+
+      // Strictly allow only RFC1918 private LAN IPv4 addresses to prevent open redirects
+      const privateIpRegex = /^(10\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)|192\.168\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d)|172\.(1[6-9]|2\d|3[0-1])\.(25[0-5]|2[0-4]\d|1?\d?\d)\.(25[0-5]|2[0-4]\d|1?\d?\d))$/;
+      const nonceRegex = /^[a-fA-F0-9]{8,32}$/;
+
+      if (!privateIpRegex.test(ip) || !nonceRegex.test(nonce)) {
+        showError("Invalid local Matrix IP address in state.");
+        return;
+      }
+
+      const targetUrl =
+        "http://" + ip + "/callback?code=" +
+        encodeURIComponent(code) +
+        "&state=" +
+        encodeURIComponent(state);
+
+      btnEl.href = targetUrl;
+      btnEl.classList.remove("hidden");
+      manualCodeEl.value = code;
+      fallbackEl.classList.remove("hidden");
+
+      // Attempt automatic redirect to the local MatrixPortal S3
+      setTimeout(function () {
+        window.location.replace(targetUrl);
+      }, 250);
+    })();
+  </script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+#pragma once
+
+#include <Arduino.h>
+
+// ============================================================================
+// Adafruit MatrixPortal S3 Hardware Pinout (64x64 HUB75 RGB Matrix)
+// ============================================================================
+namespace MatrixPins {
+  constexpr int8_t R1  = 42;
+  constexpr int8_t G1  = 41;
+  constexpr int8_t B1  = 40;
+  constexpr int8_t R2  = 38;
+  constexpr int8_t G2  = 39;
+  constexpr int8_t B2  = 37;
+  constexpr int8_t A   = 45;
+  constexpr int8_t B   = 36;
+  constexpr int8_t C   = 48;
+  constexpr int8_t D   = 35;
+  constexpr int8_t E   = 21; // Required for 64x64 (1/32 scan) panels
+  constexpr int8_t LAT = 47;
+  constexpr int8_t OE  = 14;
+  constexpr int8_t CLK = 2;
+
+  // Built-in edge buttons (active LOW, require INPUT_PULLUP)
+  constexpr uint8_t BTN_UP   = 6;
+  constexpr uint8_t BTN_DOWN = 7;
+  constexpr uint8_t STATUS_LED = 13;
+}
+
+// ============================================================================
+// Display & Brightness Settings
+// ============================================================================
+namespace DisplayConfig {
+  constexpr uint16_t PANEL_WIDTH  = 64;
+  constexpr uint16_t PANEL_HEIGHT = 64;
+  constexpr uint16_t PANEL_CHAIN  = 1;
+
+  constexpr uint8_t DEFAULT_BRIGHTNESS = 110; // 0..255
+  constexpr uint8_t MIN_BRIGHTNESS     = 20;
+  constexpr uint8_t MAX_BRIGHTNESS     = 240;
+  constexpr uint8_t BRIGHTNESS_STEP    = 25;
+}
+
+// ============================================================================
+// Adaptive Polling & Sleep Settings (Personal Tier Quota-Friendly)
+// ============================================================================
+namespace PollConfig {
+  constexpr uint32_t POLL_NEAR_TRACK_END_MS = 3000;   // Last 10s of a song -> snappy transition
+  constexpr uint32_t POLL_ACTIVE_PLAYING_MS = 8000;   // Normal mid-song polling
+  constexpr uint32_t POLL_PAUSED_RECENT_MS  = 15000;  // Recently paused (< 3 min)
+  constexpr uint32_t POLL_IDLE_SLEEP_MS     = 45000;  // Asleep / nothing playing (saves 10x+ quota)
+  constexpr uint32_t SLEEP_AFTER_IDLE_MS    = 180000; // Blank LEDs after 3 minutes paused/idle
+  constexpr uint32_t TOKEN_REFRESH_MARGIN_S = 300;    // Refresh 5 min before 1-hour expiry
+  constexpr uint8_t  MAX_RATE_LIMIT_RETRIES = 3;      // Max consecutive non-quota 429 retries
+}
+
+// ============================================================================
+// Wi-Fi Captive Portal & Storage Namespaces
+// ============================================================================
+namespace PortalConfig {
+  constexpr const char* AP_SSID       = "SpotifyMatrix-Setup";
+  constexpr const char* MDNS_HOSTNAME = "spotifymatrix";
+  constexpr const char* NVS_NAMESPACE = "spmatrix";
+  constexpr uint32_t    RESET_HOLD_MS = 5000; // Hold UP + DOWN for 5s on boot to factory reset
+}
