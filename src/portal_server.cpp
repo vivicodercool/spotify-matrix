@@ -81,8 +81,11 @@ namespace {
     bool open;
   };
 
-  // With switchToSta=false the scan runs in the current mode (AP+STA), so the setup hotspot stays up.
-  // Answers every A query with the frame's IP so phones' captive-portal checks land on the setup page.
+  // Answers A queries for phones' captive-portal check hosts and the frame's own names with the
+  // frame's IP, so the check lands on the setup page. Every other name gets an empty reply: answering
+  // those too made each background app on the phone (iCloud, push, maps...) open connections to the
+  // frame, and the extra replies overflowed the Wi-Fi driver's 8 transmit buffers (send error 12),
+  // so DHCP/DNS/HTTP replies to the phone were dropped and the popup and setup page failed.
   // Replaces Arduino's DNSServer, which ignores any query with an additional record (ARCount != 0).
   // Current iOS and Android always add an EDNS0 OPT record, so DNSServer sent them an empty reply,
   // the phone couldn't resolve captive.apple.com, and the setup popup never appeared.
@@ -119,8 +122,8 @@ namespace {
       uint16_t qtype = (buf_[p + 1] << 8) | buf_[p + 2];
       int questionEnd = p + 5;
 
-      // A/ANY get our address; AAAA etc. get an empty NOERROR so the phone falls back to IPv4
-      bool answer = (qtype == 1 || qtype == 255);
+      // A/ANY for portal names get our address; anything else gets an empty NOERROR
+      bool answer = (qtype == 1 || qtype == 255) && isPortalName(name);
       uint8_t out[sizeof(buf_) + 16];
       memcpy(out, buf_, questionEnd);
       out[2] = 0x84 | (buf_[2] & 0x01); // response, authoritative, keep RD
@@ -135,22 +138,54 @@ namespace {
         o += sizeof(rr);
         for (int i = 0; i < 4; ++i) out[o++] = ip_[i];
       }
-      udp_.beginPacket(udp_.remoteIP(), udp_.remotePort());
-      udp_.write(out, o);
-      udp_.endPacket();
+      // A full transmit queue fails the send instead of waiting; give it a moment and retry
+      bool sent = false;
+      for (int attempt = 0; attempt < 4 && !sent; ++attempt) {
+        if (attempt) { delay(10); ++retried_; }
+        udp_.beginPacket(udp_.remoteIP(), udp_.remotePort());
+        udp_.write(out, o);
+        sent = udp_.endPacket() == 1;
+      }
+      if (sent) ++ok_; else ++lost_;
 
-      if (qtype == 1 && name != lastLogged_) {
+      if (answer && name != lastLogged_) {
         lastLogged_ = name;
         Serial.printf("[DNS] %s -> %s\n", name.c_str(), ip_.toString().c_str());
       }
       return true;
     }
 
+    // Prints reply counts when they change, at most every 10 s
+    void logStats() {
+      if (millis() - lastStatsMs_ < 10000 || ok_ + retried_ + lost_ == lastTotal_) return;
+      lastStatsMs_ = millis();
+      lastTotal_ = ok_ + retried_ + lost_;
+      Serial.printf("[DNS] replies sent=%u retries=%u lost=%u\n", ok_, retried_, lost_);
+    }
+
   private:
+    static bool isPortalName(String name) {
+      name.toLowerCase();
+      if (name.indexOf('.') < 0 || name.startsWith("spotifymatrix")) return true;
+      static const char* const kProbeHosts[] = {
+        "captive.apple.com", "www.apple.com", "apple.com", "www.appleiphonecell.com",
+        "www.itools.info", "www.ibook.info", "www.airport.us", "www.thinkdifferent.us",
+        "connectivitycheck.gstatic.com", "connectivitycheck.android.com", "clients1.google.com",
+        "clients3.google.com", "www.google.com", "www.gstatic.com", "play.googleapis.com",
+        "www.msftconnecttest.com", "www.msftncsi.com", "detectportal.firefox.com",
+        "nmcheck.gnome.org", "neverssl.com",
+      };
+      for (const char* h : kProbeHosts) {
+        if (name == h) return true;
+      }
+      return false;
+    }
+
     WiFiUDP udp_;
     IPAddress ip_;
     uint8_t buf_[512];
     String lastLogged_;
+    uint32_t ok_ = 0, retried_ = 0, lost_ = 0, lastTotal_ = 0, lastStatsMs_ = 0;
   };
 
   // Make the hotspot's DHCP server hand out the frame itself as the DNS server. Without this,
@@ -434,10 +469,8 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
   CaptiveDns dns;
   if (!dns.begin(apIp)) Serial.println("[Portal] DNS responder failed to bind port 53");
 
-  // The matrix alternates between a scan-to-join Wi-Fi QR code and the hotspot name + address
-  bool showingJoinQr = true;
-  uint32_t lastScreenFlipMs = millis();
-  display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
+  // The matrix shows a scan-to-join Wi-Fi QR code for the (open) hotspot
+  display_.showWifiSetupScreen(PortalConfig::AP_SSID);
 
   WebServer apServer(80);
 
@@ -679,12 +712,14 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
 
   apServer.begin();
 
+
   int idleFd = -1;
   uint32_t idleFdSinceMs = 0;
 
   while (true) {
     // Clear the DNS backlog: a phone fires dozens of lookups the moment it joins
     for (int i = 0; i < 16 && dns.process(); ++i) {}
+    dns.logStats();
 
     // Close a connection that has sent nothing for kIdleConnDropMs so the next one
     // (often iOS's captive check) is served at once. shutdown() rather than stop():
@@ -710,6 +745,7 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
     delay(5);
 
     uint32_t now = millis();
+
 
     if (attemptActive) {
       int res = pumpAttempt();
@@ -750,16 +786,7 @@ bool PortalServer::runCaptiveWifiSetup(const String& savedSsid, const String& sa
 
     if (restoreScreenAtMs != 0 && static_cast<int32_t>(now - restoreScreenAtMs) >= 0) {
       restoreScreenAtMs = 0;
-      showingJoinQr = true;
-      lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
-    }
-
-    if (restoreScreenAtMs == 0 && userState != JoinState::TESTING && userState != JoinState::OK &&
-        now - lastScreenFlipMs >= (showingJoinQr ? PortalConfig::SETUP_QR_SHOW_MS : PortalConfig::SETUP_PASS_SHOW_MS)) {
-      showingJoinQr = !showingJoinQr;
-      lastScreenFlipMs = now;
-      display_.showWifiSetupScreen(PortalConfig::AP_SSID, showingJoinQr);
+      display_.showWifiSetupScreen(PortalConfig::AP_SSID);
     }
 
     // Saved network exists but wasn't reachable at boot (often the router is still starting

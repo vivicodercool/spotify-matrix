@@ -45,6 +45,28 @@ namespace {
     }
   }
 
+  // The boot splash stays up until Up or Down is pressed. Holding both falls through to the
+  // factory-reset check, which needs them still held.
+  void waitForButtonOnSplash() {
+    Serial.println("[Boot] Splash: waiting for Up or Down");
+    while (true) {
+      bool up   = digitalRead(MatrixPins::BTN_UP) == LOW;
+      bool down = digitalRead(MatrixPins::BTN_DOWN) == LOW;
+      if (up || down) {
+        // Give the other finger a moment in case this is the two-button factory reset
+        uint32_t start = millis();
+        while (millis() - start < 300) {
+          if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) return;
+          delay(10);
+        }
+        // Single press: wait for release so it isn't read as a brightness change later
+        while (digitalRead(MatrixPins::BTN_UP) == LOW || digitalRead(MatrixPins::BTN_DOWN) == LOW) delay(10);
+        return;
+      }
+      delay(20);
+    }
+  }
+
   void enterQrSetupView() {
     g_showingQrScreen = true;
     g_waitingForFirstSong = false;
@@ -160,7 +182,13 @@ void setup() {
   checkFactoryResetOnBoot();
 
   g_display.showBootSplash();
-  delay(2350);
+  // Only after a real power-up. The frame restarts itself to recover (e.g. Wi-Fi retry after a
+  // power cut); waiting for a button there would leave it stuck on the splash.
+  if (esp_reset_reason() == ESP_RST_POWERON) {
+    waitForButtonOnSplash();
+  } else {
+    delay(2350);
+  }
 
   // Hold UP + DOWN on boot for 5s to wipe Wi-Fi & Spotify credentials
   checkFactoryResetOnBoot();

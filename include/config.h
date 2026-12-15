@@ -77,6 +77,4 @@ namespace PortalConfig {
   constexpr const char* NVS_NAMESPACE = "spmatrix";
   constexpr uint32_t    RESET_HOLD_MS = 5000; // Hold UP + DOWN for 5s on boot to factory reset
   constexpr uint32_t    WIFI_LOST_PORTAL_AFTER_MS = 300000; // Reopen setup hotspot after 5 min offline
-  constexpr uint32_t    SETUP_QR_SHOW_MS          = 10000;  // Wi-Fi join QR (fastest path) is shown first and longest
-  constexpr uint32_t    SETUP_PASS_SHOW_MS        = 5000;   // then the typed-password view
 }
