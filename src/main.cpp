@@ -169,12 +169,18 @@ void loop() {
 
     switch (res) {
       case PollResult::NEW_COVER_READY: {
-        g_waitingForFirstSong = false;
         uint8_t* imgBuf = nullptr;
         size_t imgLen = 0;
-        if (g_spotify.downloadImage(g_spotify.nowPlaying().imageUrl64, &imgBuf, &imgLen)) {
-          g_display.renderJpegCover(imgBuf, imgLen);
+        const String& coverUrl = g_spotify.nowPlaying().imageUrl64;
+        if (g_spotify.downloadImage(coverUrl, &imgBuf, &imgLen)) {
+          if (g_display.renderJpegCover(imgBuf, imgLen)) {
+            g_spotify.markCoverDisplayed(coverUrl);
+            g_waitingForFirstSong = false;
+          }
           free(imgBuf);
+        } else {
+          // Retry immediately on next fast tick if CDN download blipped
+          g_spotify.forceImmediatePoll();
         }
         break;
       }

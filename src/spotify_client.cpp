@@ -3,10 +3,13 @@
 #include "secrets.h"
 
 #include <ArduinoJson.h>
-#include <HTTPClient.h>
-#include <WiFiClientSecure.h>
 #include <mbedtls/base64.h>
 #include <mbedtls/sha256.h>
+
+namespace {
+  constexpr const char* kCurrentlyPlayingUrl =
+    "https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode";
+}
 
 void SpotifyClient::begin(Preferences* prefs) {
   prefs_ = prefs;
@@ -16,7 +19,24 @@ void SpotifyClient::begin(Preferences* prefs) {
     pkceVerifier_   = prefs_->getString("pkce_ver", "");
     expectedState_  = prefs_->getString("oauth_state", "");
   }
+
+  apiClient_.setInsecure();
+  apiClient_.setTimeout(4);
+  apiHttp_.setReuse(true);
+  apiHttp_.setTimeout(4000);
+
+  cdnClient_.setInsecure();
+  cdnClient_.setTimeout(5);
+  cdnHttp_.setReuse(true);
+  cdnHttp_.setTimeout(5000);
+
   lastActivePlayMs_ = millis();
+}
+
+void SpotifyClient::resetApiConnection() {
+  apiHttp_.end();
+  apiClient_.stop();
+  apiHttpInitialized_ = false;
 }
 
 String SpotifyClient::getClientId() const {
@@ -40,6 +60,7 @@ void SpotifyClient::setCustomClientId(const String& clientId) {
 }
 
 void SpotifyClient::clearAuth() {
+  resetApiConnection();
   refreshToken_ = "";
   accessToken_ = "";
   tokenExpiresAtMs_ = 0;
@@ -61,6 +82,17 @@ void SpotifyClient::resumeHaltedPolling() {
   rateLimitRetries_ = 0;
   lastError_ = "";
   nextPollAtMs_ = 0;
+}
+
+uint32_t SpotifyClient::computeIdlePollDelayMs() const {
+  uint32_t idleFor = millis() - lastActivePlayMs_;
+  if (idleFor >= PollConfig::DEEP_IDLE_AFTER_MS) {
+    return PollConfig::POLL_IDLE_SLEEP_MS;
+  }
+  if (idleFor >= PollConfig::SLEEP_AFTER_IDLE_MS) {
+    return PollConfig::POLL_SLEEP_LIGHT_MS;
+  }
+  return PollConfig::POLL_PAUSED_RECENT_MS;
 }
 
 String SpotifyClient::generateCodeVerifier() {
@@ -89,7 +121,6 @@ String SpotifyClient::computeCodeChallengeS256(const String& verifier) {
   mbedtls_base64_encode(b64, sizeof(b64), &outLen, hash, sizeof(hash));
   b64[outLen] = '\0';
 
-  // Convert standard Base64 to Base64URL (RFC 7636)
   String challenge;
   challenge.reserve(44);
   for (size_t i = 0; i < outLen; ++i) {
@@ -163,8 +194,10 @@ bool SpotifyClient::exchangeAuthCode(const String& code, const String& state, bo
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setTimeout(6);
 
   HTTPClient http;
+  http.setTimeout(6000);
   if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
     outError = "Could not connect to accounts.spotify.com.";
     return false;
@@ -237,8 +270,10 @@ bool SpotifyClient::refreshAccessToken() {
 
   WiFiClientSecure client;
   client.setInsecure();
+  client.setTimeout(6);
 
   HTTPClient http;
+  http.setTimeout(6000);
   if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
     lastError_ = "Token refresh connection failed.";
     return false;
@@ -261,7 +296,6 @@ bool SpotifyClient::refreshAccessToken() {
     String errDesc = doc["error_description"] | "Refresh failed";
     lastError_ = "Token refresh HTTP " + String(status) + " (" + errCode + "): " + errDesc;
 
-    // Spotify PKCE refresh tokens expire after 6 months or if user revokes access -> re-prompt QR
     if (status == 400 && errCode == "invalid_grant") {
       clearAuth();
       lastError_ = "Spotify session expired (invalid_grant). Scan the QR code to re-link.";
@@ -272,7 +306,6 @@ bool SpotifyClient::refreshAccessToken() {
   accessToken_ = doc["access_token"].as<String>();
   uint32_t expiresIn = doc["expires_in"] | 3600;
 
-  // Persist rotated refresh_token whenever Spotify returns a new one
   if (doc["refresh_token"].is<const char*>()) {
     String newRefresh = doc["refresh_token"].as<String>();
     if (newRefresh.length() > 0 && newRefresh != refreshToken_) {
@@ -312,68 +345,81 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     if (!isAuthorized()) {
       return PollResult::NEEDS_AUTH;
     }
-    nextPollAtMs_ = millis() + 15000;
+    nextPollAtMs_ = millis() + 5000;
     return PollResult::TRANSIENT_ERROR;
   }
 
-  WiFiClientSecure client;
-  client.setInsecure();
+  auto prepareApiRequest = [this]() -> bool {
+    apiHttp_.setReuse(true);
+    apiHttp_.setTimeout(4000);
+    if (!apiHttp_.begin(apiClient_, kCurrentlyPlayingUrl)) {
+      return false;
+    }
+    const char* headerKeys[] = {"Retry-After"};
+    apiHttp_.collectHeaders(headerKeys, 1);
+    apiHttp_.addHeader("Authorization", "Bearer " + accessToken_, false, true);
+    return true;
+  };
 
-  HTTPClient http;
-  const char* url = "https://api.spotify.com/v1/me/player/currently-playing?additional_types=track,episode";
-  if (!http.begin(client, url)) {
-    lastError_ = "Failed to connect to api.spotify.com.";
-    nextPollAtMs_ = millis() + 15000;
+  if (!prepareApiRequest()) {
+    resetApiConnection();
+    nextPollAtMs_ = millis() + 2000;
     return PollResult::TRANSIENT_ERROR;
   }
 
-  const char* headerKeys[] = {"Retry-After"};
-  http.collectHeaders(headerKeys, 1);
-  http.addHeader("Authorization", "Bearer " + accessToken_);
+  int status = apiHttp_.GET();
 
-  int status = http.GET();
+  // If Spotify closed an idle keep-alive socket, transparently reconnect once immediately
+  if (status < 0) {
+    resetApiConnection();
+    if (prepareApiRequest()) {
+      status = apiHttp_.GET();
+    }
+  }
 
-  // 204 = No active Spotify playback session
+  if (status < 0) {
+    resetApiConnection();
+    nextPollAtMs_ = millis() + 2000;
+    return PollResult::TRANSIENT_ERROR;
+  }
+
+  // 204 = No active playback session
   if (status == 204) {
-    http.end();
+    apiHttp_.end();
     rateLimitRetries_ = 0;
     current_.isPlaying = false;
     displayedImageUrl_ = "";
-
-    uint32_t idleFor = millis() - lastActivePlayMs_;
-    nextPollAtMs_ = millis() + ((idleFor >= PollConfig::SLEEP_AFTER_IDLE_MS)
-                                  ? PollConfig::POLL_IDLE_SLEEP_MS
-                                  : PollConfig::POLL_PAUSED_RECENT_MS);
+    nextPollAtMs_ = millis() + computeIdlePollDelayMs();
     return PollResult::IDLE_PAUSED;
   }
 
-  // 401 = Access token expired early -> invalidate & retry once shortly
+  // 401 = Access token expired -> refresh immediately on next loop
   if (status == 401) {
-    http.end();
+    (void)apiHttp_.getString();
+    apiHttp_.end();
     accessToken_ = "";
     tokenExpiresAtMs_ = 0;
-    nextPollAtMs_ = millis() + 2000;
+    nextPollAtMs_ = millis() + 300;
     return PollResult::TRANSIENT_ERROR;
   }
 
   // 403 = Personal Tier allowlist / App Owner Premium / Scope issue
   if (status == 403) {
-    String errPayload = http.getString();
-    http.end();
+    (void)apiHttp_.getString();
+    apiHttp_.end();
     haltedFor403_ = true;
     lastError_ =
       "403 Forbidden from Spotify. Check: (1) this user's Spotify email is added under "
       "User Management in the Developer Dashboard (up to 5 users on Personal tier), "
       "(2) the App Owner has active Spotify Premium, and (3) scope user-read-currently-playing was granted.";
-    (void)errPayload;
     return PollResult::FORBIDDEN_403;
   }
 
   // 429 = Distinguish QUOTA_EXCEEDED (must stop calling!) vs short-term Retry-After burst
   if (status == 429) {
-    String retryHeader = http.header("Retry-After");
-    String errBody = http.getString();
-    http.end();
+    String retryHeader = apiHttp_.header("Retry-After");
+    String errBody = apiHttp_.getString();
+    apiHttp_.end();
 
     JsonDocument errDoc;
     deserializeJson(errDoc, errBody);
@@ -395,7 +441,7 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     }
 
     uint32_t retrySec = retryHeader.toInt();
-    if (retrySec < 5) retrySec = 15;
+    if (retrySec < 5) retrySec = 10;
     if (retrySec > 3600) retrySec = 3600;
     lastError_ = "429 Rate limited; waiting Retry-After (" + String(retrySec) + "s).";
     nextPollAtMs_ = millis() + (retrySec * 1000UL);
@@ -403,13 +449,17 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
   }
 
   if (status != 200) {
-    http.end();
+    (void)apiHttp_.getString();
+    apiHttp_.end();
     lastError_ = "Spotify HTTP " + String(status);
-    nextPollAtMs_ = millis() + 15000;
+    nextPollAtMs_ = millis() + 3000;
     return PollResult::TRANSIENT_ERROR;
   }
 
-  // Filter large JSON payload down to only the fields we need
+  // Read framed HTTP body immediately via getString() (avoids Stream keep-alive EOF timeout!)
+  String payload = apiHttp_.getString();
+  apiHttp_.end(); // With setReuse(true), keeps underlying TLS socket open for next poll!
+
   JsonDocument filter;
   filter["is_playing"] = true;
   filter["progress_ms"] = true;
@@ -427,12 +477,11 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
   filter["item"]["show"]["images"][0]["width"] = true;
 
   JsonDocument doc;
-  DeserializationError err = deserializeJson(doc, http.getStream(), DeserializationOption::Filter(filter));
-  http.end();
+  DeserializationError err = deserializeJson(doc, payload, DeserializationOption::Filter(filter));
 
   if (err) {
     lastError_ = String("JSON parse error: ") + err.c_str();
-    nextPollAtMs_ = millis() + 10000;
+    nextPollAtMs_ = millis() + 3000;
     return PollResult::TRANSIENT_ERROR;
   }
 
@@ -445,10 +494,7 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
 
   JsonVariantConst item = doc["item"];
   if (item.isNull()) {
-    uint32_t idleFor = millis() - lastActivePlayMs_;
-    nextPollAtMs_ = millis() + ((idleFor >= PollConfig::SLEEP_AFTER_IDLE_MS)
-                                  ? PollConfig::POLL_IDLE_SLEEP_MS
-                                  : PollConfig::POLL_PAUSED_RECENT_MS);
+    nextPollAtMs_ = millis() + computeIdlePollDelayMs();
     return PollResult::IDLE_PAUSED;
   }
 
@@ -465,7 +511,6 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
     current_.artistName = "";
   }
 
-  // Pick the 64x64 image URL (or smallest image >= 64px for tracks & podcast episodes)
   JsonArrayConst images = item["album"]["images"].as<JsonArrayConst>();
   if (images.isNull() || images.size() == 0) {
     images = item["images"].as<JsonArrayConst>();
@@ -495,28 +540,23 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
   if (chosenUrl.isEmpty()) chosenUrl = fallbackUrl;
   current_.imageUrl64 = chosenUrl;
 
-  // Schedule adaptive next poll to protect Personal tier shared account quota
   if (isPlaying) {
     lastActivePlayMs_ = millis();
     uint32_t remainingMs = (current_.durationMs > current_.progressMs)
                              ? (current_.durationMs - current_.progressMs)
                              : 30000;
-    nextPollAtMs_ = millis() + ((remainingMs <= 10500)
+    nextPollAtMs_ = millis() + ((remainingMs <= 7000)
                                   ? PollConfig::POLL_NEAR_TRACK_END_MS
                                   : PollConfig::POLL_ACTIVE_PLAYING_MS);
   } else {
-    uint32_t idleFor = millis() - lastActivePlayMs_;
-    nextPollAtMs_ = millis() + ((idleFor >= PollConfig::SLEEP_AFTER_IDLE_MS)
-                                  ? PollConfig::POLL_IDLE_SLEEP_MS
-                                  : PollConfig::POLL_PAUSED_RECENT_MS);
-    if (idleFor >= PollConfig::SLEEP_AFTER_IDLE_MS) {
+    nextPollAtMs_ = millis() + computeIdlePollDelayMs();
+    if ((millis() - lastActivePlayMs_) >= PollConfig::SLEEP_AFTER_IDLE_MS) {
       displayedImageUrl_ = "";
       return PollResult::IDLE_PAUSED;
     }
   }
 
   if (!chosenUrl.isEmpty() && chosenUrl != displayedImageUrl_) {
-    displayedImageUrl_ = chosenUrl;
     return PollResult::NEW_COVER_READY;
   }
 
@@ -528,24 +568,36 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
   *outBuf = nullptr;
   *outLen = 0;
 
-  WiFiClientSecure client;
-  client.setInsecure();
+  cdnHttp_.setReuse(true);
+  cdnHttp_.setTimeout(5000);
 
-  HTTPClient http;
-  if (!http.begin(client, url)) {
-    return false;
+  if (!cdnHttp_.begin(cdnClient_, url)) {
+    cdnClient_.stop();
+    if (!cdnHttp_.begin(cdnClient_, url)) {
+      return false;
+    }
   }
 
-  int status = http.GET();
+  int status = cdnHttp_.GET();
+  if (status < 0) {
+    // Reconnect stale CDN keep-alive socket once immediately
+    cdnHttp_.end();
+    cdnClient_.stop();
+    if (!cdnHttp_.begin(cdnClient_, url)) {
+      return false;
+    }
+    status = cdnHttp_.GET();
+  }
+
   if (status != 200) {
-    http.end();
+    cdnHttp_.end();
     return false;
   }
 
-  int contentLen = http.getSize();
-  constexpr size_t MAX_IMG_BYTES = 131072; // 128 KB max (64x64 JPEGs are ~2.5-5 KB)
+  int contentLen = cdnHttp_.getSize();
+  constexpr size_t MAX_IMG_BYTES = 131072;
   if (contentLen > static_cast<int>(MAX_IMG_BYTES)) {
-    http.end();
+    cdnHttp_.end();
     return false;
   }
 
@@ -555,15 +607,15 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
     buf = static_cast<uint8_t*>(malloc(allocSize));
   }
   if (!buf) {
-    http.end();
+    cdnHttp_.end();
     return false;
   }
 
-  WiFiClient* stream = http.getStreamPtr();
+  WiFiClient* stream = cdnHttp_.getStreamPtr();
   size_t totalRead = 0;
   uint32_t startMs = millis();
 
-  while (http.connected() && (contentLen <= 0 || totalRead < static_cast<size_t>(contentLen))) {
+  while (cdnHttp_.connected() && (contentLen <= 0 || totalRead < static_cast<size_t>(contentLen))) {
     size_t avail = stream->available();
     if (avail > 0) {
       size_t space = allocSize - totalRead;
@@ -575,12 +627,12 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
       }
     } else {
       if (contentLen <= 0 && totalRead > 0 && !stream->connected()) break;
-      if (millis() - startMs > 8000) break;
-      delay(5);
+      if (millis() - startMs > 5000) break;
+      delay(2);
     }
   }
 
-  http.end();
+  cdnHttp_.end(); // With setReuse(true), keeps TLS socket open to i.scdn.co!
 
   if (totalRead < 64) {
     free(buf);

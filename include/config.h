@@ -45,11 +45,13 @@ namespace DisplayConfig {
 // Adaptive Polling & Sleep Settings (Personal Tier Quota-Friendly)
 // ============================================================================
 namespace PollConfig {
-  constexpr uint32_t POLL_NEAR_TRACK_END_MS = 3000;   // Last 10s of a song -> snappy transition
-  constexpr uint32_t POLL_ACTIVE_PLAYING_MS = 8000;   // Normal mid-song polling
-  constexpr uint32_t POLL_PAUSED_RECENT_MS  = 15000;  // Recently paused (< 3 min)
-  constexpr uint32_t POLL_IDLE_SLEEP_MS     = 45000;  // Asleep / nothing playing (saves 10x+ quota)
+  constexpr uint32_t POLL_NEAR_TRACK_END_MS = 1200;   // Final 7s of a song -> near-instant transition
+  constexpr uint32_t POLL_ACTIVE_PLAYING_MS = 2000;   // Active listening -> ~1-2s manual skip latency
+  constexpr uint32_t POLL_PAUSED_RECENT_MS  = 2500;   // Waiting/recently paused -> quick wake when Play pressed
+  constexpr uint32_t POLL_SLEEP_LIGHT_MS    = 10000;  // Asleep 3-30 min
+  constexpr uint32_t POLL_IDLE_SLEEP_MS     = 25000;  // Deep idle >30 min (protects 24h Personal quota overnight)
   constexpr uint32_t SLEEP_AFTER_IDLE_MS    = 180000; // Blank LEDs after 3 minutes paused/idle
+  constexpr uint32_t DEEP_IDLE_AFTER_MS     = 1800000;// Enter deep idle polling after 30 minutes
   constexpr uint32_t TOKEN_REFRESH_MARGIN_S = 300;    // Refresh 5 min before 1-hour expiry
   constexpr uint8_t  MAX_RATE_LIMIT_RETRIES = 3;      // Max consecutive non-quota 429 retries
 }

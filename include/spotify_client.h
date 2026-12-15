@@ -1,7 +1,9 @@
 #pragma once
 
 #include <Arduino.h>
+#include <HTTPClient.h>
 #include <Preferences.h>
+#include <WiFiClientSecure.h>
 
 enum class PollResult {
   NO_CHANGE,
@@ -42,10 +44,11 @@ public:
   String buildAuthorizeUrl(const String& localIp);
   bool exchangeAuthCode(const String& code, const String& state, bool requireStateMatch, String& outError);
 
-  // Adaptive Polling & Image Download
+  // Fast Persistent-TLS Polling & Image Download
   bool isDueForPoll() const;
   PollResult pollCurrentlyPlaying();
   bool downloadImage(const String& url, uint8_t** outBuf, size_t* outLen);
+  void markCoverDisplayed(const String& url) { displayedImageUrl_ = url; }
 
   // Status & Diagnostics
   const NowPlayingInfo& nowPlaying() const { return current_; }
@@ -58,6 +61,14 @@ public:
 
 private:
   Preferences* prefs_ = nullptr;
+
+  // Persistent TLS clients eliminate ~2s TLS handshake on every poll & cover download
+  WiFiClientSecure apiClient_;
+  HTTPClient apiHttp_;
+  bool apiHttpInitialized_ = false;
+
+  WiFiClientSecure cdnClient_;
+  HTTPClient cdnHttp_;
 
   String customClientId_;
   String refreshToken_;
@@ -80,6 +91,8 @@ private:
 
   bool ensureValidAccessToken();
   bool refreshAccessToken();
+  uint32_t computeIdlePollDelayMs() const;
+  void resetApiConnection();
 
   static String urlEncode(const String& str);
   static String generateCodeVerifier();
