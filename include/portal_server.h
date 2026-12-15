@@ -29,7 +29,8 @@ private:
   uint32_t authQueuedAtMs_ = 0;
 
   bool tryConnectSta(const String& ssid, const String& pass, uint32_t timeoutMs);
-  bool runCaptiveWifiSetup();
+  void configureStaRadio();
+  bool runCaptiveWifiSetup(const String& savedSsid, const String& savedPass);
 
   void handleRoot();
   void handleLogin();
