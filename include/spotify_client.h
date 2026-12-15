@@ -62,13 +62,10 @@ public:
 private:
   Preferences* prefs_ = nullptr;
 
-  // Persistent TLS clients eliminate ~2s TLS handshake on every poll & cover download
+  // Persistent TLS client for low-latency keep-alive polling (freed before CDN download so
+  // two 40KB mbedTLS sessions never compete with HUB75 DMA in internal SRAM!)
   WiFiClientSecure apiClient_;
   HTTPClient apiHttp_;
-  bool apiHttpInitialized_ = false;
-
-  WiFiClientSecure cdnClient_;
-  HTTPClient cdnHttp_;
 
   String customClientId_;
   String refreshToken_;

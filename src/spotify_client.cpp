@@ -54,21 +54,19 @@ void SpotifyClient::begin(Preferences* prefs) {
 
   apiClient_.setInsecure();
   apiClient_.setTimeout(4);
+  apiClient_.setHandshakeTimeout(6);
   apiHttp_.setReuse(true);
+  apiHttp_.setConnectTimeout(5000);
   apiHttp_.setTimeout(4000);
-
-  cdnClient_.setInsecure();
-  cdnClient_.setTimeout(5);
-  cdnHttp_.setReuse(true);
-  cdnHttp_.setTimeout(5000);
 
   lastActivePlayMs_ = millis();
 }
 
 void SpotifyClient::resetApiConnection() {
+  apiHttp_.setReuse(false);
   apiHttp_.end();
   apiClient_.stop();
-  apiHttpInitialized_ = false;
+  apiHttp_.setReuse(true);
 }
 
 String SpotifyClient::getClientId() const {
@@ -224,11 +222,16 @@ bool SpotifyClient::exchangeAuthCode(const String& code, const String& state, bo
     return false;
   }
 
+  // Free persistent API TLS buffers first so only one ~40KB mbedTLS context exists in internal SRAM
+  resetApiConnection();
+
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(6);
+  client.setHandshakeTimeout(6);
 
   HTTPClient http;
+  http.setConnectTimeout(5000);
   http.setTimeout(6000);
   if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
     outError = "Could not connect to accounts.spotify.com.";
@@ -300,11 +303,16 @@ bool SpotifyClient::refreshAccessToken() {
     return false;
   }
 
+  // Free persistent API TLS buffers first so only one ~40KB mbedTLS context exists in internal SRAM
+  resetApiConnection();
+
   WiFiClientSecure client;
   client.setInsecure();
   client.setTimeout(6);
+  client.setHandshakeTimeout(6);
 
   HTTPClient http;
+  http.setConnectTimeout(5000);
   http.setTimeout(6000);
   if (!http.begin(client, "https://accounts.spotify.com/api/token")) {
     lastError_ = "Token refresh connection failed.";
@@ -589,6 +597,9 @@ PollResult SpotifyClient::pollCurrentlyPlaying() {
   }
 
   if (!chosenUrl.isEmpty() && chosenUrl != displayedImageUrl_) {
+    // Release API TLS socket before opening CDN TLS socket so two 40KB mbedTLS sessions
+    // never collide with HUB75 DMA buffers in ESP32-S3 internal SRAM!
+    resetApiConnection();
     return PollResult::NEW_COVER_READY;
   }
 
@@ -600,36 +611,35 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
   *outBuf = nullptr;
   *outLen = 0;
 
-  cdnHttp_.setReuse(true);
-  cdnHttp_.setTimeout(5000);
+  // Ensure API TLS buffers are completely released before allocating CDN TLS session
+  resetApiConnection();
 
-  if (!cdnHttp_.begin(cdnClient_, url)) {
-    cdnClient_.stop();
-    if (!cdnHttp_.begin(cdnClient_, url)) {
-      return false;
-    }
-  }
+  WiFiClientSecure cdnClient;
+  cdnClient.setInsecure();
+  cdnClient.setTimeout(5);
+  cdnClient.setHandshakeTimeout(6);
 
-  int status = cdnHttp_.GET();
-  if (status < 0) {
-    // Reconnect stale CDN keep-alive socket once immediately
-    cdnHttp_.end();
-    cdnClient_.stop();
-    if (!cdnHttp_.begin(cdnClient_, url)) {
-      return false;
-    }
-    status = cdnHttp_.GET();
-  }
+  HTTPClient cdnHttp;
+  cdnHttp.setReuse(false);
+  cdnHttp.setConnectTimeout(4000);
+  cdnHttp.setTimeout(5000);
 
-  if (status != 200) {
-    cdnHttp_.end();
+  if (!cdnHttp.begin(cdnClient, url)) {
     return false;
   }
 
-  int contentLen = cdnHttp_.getSize();
+  int status = cdnHttp.GET();
+  if (status != 200) {
+    cdnHttp.end();
+    cdnClient.stop();
+    return false;
+  }
+
+  int contentLen = cdnHttp.getSize();
   constexpr size_t MAX_IMG_BYTES = 131072;
   if (contentLen > static_cast<int>(MAX_IMG_BYTES)) {
-    cdnHttp_.end();
+    cdnHttp.end();
+    cdnClient.stop();
     return false;
   }
 
@@ -639,13 +649,15 @@ bool SpotifyClient::downloadImage(const String& url, uint8_t** outBuf, size_t* o
     buf = static_cast<uint8_t*>(malloc(allocSize));
   }
   if (!buf) {
-    cdnHttp_.end();
+    cdnHttp.end();
+    cdnClient.stop();
     return false;
   }
 
   RamBufferStream ramStream(buf, allocSize);
-  int written = cdnHttp_.writeToStream(&ramStream);
-  cdnHttp_.end(); // With setReuse(true), keeps TLS socket open to i.scdn.co!
+  int written = cdnHttp.writeToStream(&ramStream);
+  cdnHttp.end();
+  cdnClient.stop();
 
   if (written < 64 || ramStream.length() < 64) {
     free(buf);
