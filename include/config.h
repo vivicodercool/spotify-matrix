@@ -43,6 +43,7 @@ namespace DisplayConfig {
   // Select recipient profile before flashing (PHOEBE_DOG for Board #1, RYAN_CAT for Board #2)
   constexpr GiftProfile GIFT_PROFILE = GiftProfile::PHOEBE_DOG;
   constexpr const char* OWNER_LABEL  = (GIFT_PROFILE == GiftProfile::RYAN_CAT) ? "RYAN'S" : "PHOEBE'S";
+  constexpr const char* GREETING_NAME = (GIFT_PROFILE == GiftProfile::RYAN_CAT) ? "Ryan!" : "Phoebe!"; // boot splash
 
   // Who the recipient should contact if their Spotify account isn't allowlisted (fits 10 chars on the matrix)
   constexpr const char* BUILDER_NAME = "Vivian";

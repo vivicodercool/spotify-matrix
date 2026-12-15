@@ -577,10 +577,9 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(0, 63, mint);
   matrix_->drawPixel(63, 63, mint);
 
-  // Personalized 3-line title with bottom-right waving pet companion
-  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 12, blush);
-  drawCenteredText("SPOTIFY", 21, mint);
-  drawCenteredText("FRAME", 31, cream);
+  // Personal greeting with bottom-right waving pet companion
+  drawCenteredText("Hi", 13, blush);
+  drawCenteredText(DisplayConfig::GREETING_NAME, 25, mint);
 
   animMode_ = AnimMode::BOOT_WAVE;
   animStep_ = 0;
