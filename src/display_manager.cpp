@@ -215,7 +215,7 @@ void DisplayManager::drawSunSprite(int16_t cx, int16_t cy, uint16_t color) {
   matrix_->drawPixel(cx + 3, cy + 3, color);
 }
 
-void DisplayManager::drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep) {
+void DisplayManager::drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep, int16_t radius) {
   if (!matrix_) return;
   uint16_t discDark   = matrix_->color565(24, 26, 34);
   uint16_t discRim    = matrix_->color565(55, 60, 78);
@@ -223,26 +223,30 @@ void DisplayManager::drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep) 
   uint16_t labelCoral = matrix_->color565(255, 105, 135);
   uint16_t labelInner = matrix_->color565(255, 190, 120);
 
-  matrix_->fillCircle(cx, cy, 12, discDark);
-  matrix_->drawCircle(cx, cy, 12, discRim);
-  matrix_->drawCircle(cx, cy, 9, matrix_->color565(36, 40, 52));
+  matrix_->fillCircle(cx, cy, radius, discDark);
+  matrix_->drawCircle(cx, cy, radius, discRim);
+  if (radius >= 9) {
+    matrix_->drawCircle(cx, cy, radius - 3, matrix_->color565(36, 40, 52));
+  }
 
+  int16_t sOut = radius - 4;
+  int16_t sIn  = 4;
   switch (angleStep & 0x03) {
     case 0:
-      matrix_->drawLine(cx - 7, cy - 7, cx - 4, cy - 4, sheen);
-      matrix_->drawLine(cx + 4, cy + 4, cx + 7, cy + 7, sheen);
+      matrix_->drawLine(cx - sOut, cy - sOut, cx - sIn, cy - sIn, sheen);
+      matrix_->drawLine(cx + sIn,  cy + sIn,  cx + sOut, cy + sOut, sheen);
       break;
     case 1:
-      matrix_->drawFastVLine(cx, cy - 10, 5, sheen);
-      matrix_->drawFastVLine(cx, cy + 6, 5, sheen);
+      matrix_->drawFastVLine(cx, cy - radius + 2, radius - 6, sheen);
+      matrix_->drawFastVLine(cx, cy + 5, radius - 6, sheen);
       break;
     case 2:
-      matrix_->drawLine(cx + 7, cy - 7, cx + 4, cy - 4, sheen);
-      matrix_->drawLine(cx - 4, cy + 4, cx - 7, cy + 7, sheen);
+      matrix_->drawLine(cx + sOut, cy - sOut, cx + sIn, cy - sIn, sheen);
+      matrix_->drawLine(cx - sIn,  cy + sIn,  cx - sOut, cy + sOut, sheen);
       break;
     case 3:
-      matrix_->drawFastHLine(cx - 10, cy, 5, sheen);
-      matrix_->drawFastHLine(cx + 6, cy, 5, sheen);
+      matrix_->drawFastHLine(cx - radius + 2, cy, radius - 6, sheen);
+      matrix_->drawFastHLine(cx + 5, cy, radius - 6, sheen);
       break;
   }
 
@@ -317,11 +321,85 @@ void DisplayManager::tick() {
 void DisplayManager::drawCenteredText(const char* text, int16_t y, uint16_t color) {
   if (!matrix_ || !text) return;
   int len = strlen(text);
-  int x = (64 - (len * 6)) / 2;
+  int visualW = (len > 0) ? (len * 6 - 1) : 0;
+  int x = (64 - visualW) / 2;
   if (x < 1) x = 1;
   matrix_->setCursor(x, y);
   matrix_->setTextColor(color);
   matrix_->print(text);
+}
+
+void DisplayManager::drawMicroCenteredText(const char* text, int16_t y, uint16_t color) {
+  if (!matrix_ || !text) return;
+
+  struct MicroGlyph {
+    char ch;
+    uint8_t w;
+    uint8_t rows[5];
+  };
+
+  // Proportional 5px-tall micro-font (bit 0 = leftmost column)
+  static const MicroGlyph kFont[] = {
+    {'A', 3, {0x2, 0x5, 0x7, 0x5, 0x5}},
+    {'B', 3, {0x3, 0x5, 0x3, 0x5, 0x3}},
+    {'C', 3, {0x6, 0x1, 0x1, 0x1, 0x6}},
+    {'D', 3, {0x3, 0x5, 0x5, 0x5, 0x3}},
+    {'E', 3, {0x7, 0x1, 0x3, 0x1, 0x7}},
+    {'F', 3, {0x7, 0x1, 0x3, 0x1, 0x1}},
+    {'G', 4, {0x6, 0x1, 0xD, 0x9, 0x6}},
+    {'H', 3, {0x5, 0x5, 0x7, 0x5, 0x5}},
+    {'I', 3, {0x7, 0x2, 0x2, 0x2, 0x7}},
+    {'J', 3, {0x4, 0x4, 0x4, 0x5, 0x2}},
+    {'K', 3, {0x5, 0x5, 0x3, 0x5, 0x5}},
+    {'L', 3, {0x1, 0x1, 0x1, 0x1, 0x7}},
+    {'M', 5, {0x11, 0x1B, 0x15, 0x11, 0x11}},
+    {'N', 4, {0x9, 0xB, 0xD, 0x9, 0x9}},
+    {'O', 3, {0x7, 0x5, 0x5, 0x5, 0x7}},
+    {'P', 3, {0x7, 0x5, 0x7, 0x1, 0x1}},
+    {'Q', 3, {0x2, 0x5, 0x5, 0x2, 0x4}},
+    {'R', 3, {0x3, 0x5, 0x3, 0x5, 0x5}},
+    {'S', 3, {0x7, 0x1, 0x7, 0x4, 0x7}},
+    {'T', 3, {0x7, 0x2, 0x2, 0x2, 0x2}},
+    {'U', 3, {0x5, 0x5, 0x5, 0x5, 0x7}},
+    {'V', 3, {0x5, 0x5, 0x5, 0x5, 0x2}},
+    {'W', 5, {0x11, 0x11, 0x15, 0x1B, 0x11}},
+    {'X', 3, {0x5, 0x5, 0x2, 0x5, 0x5}},
+    {'Y', 3, {0x5, 0x5, 0x2, 0x2, 0x2}},
+    {'Z', 3, {0x7, 0x4, 0x2, 0x1, 0x7}},
+    {'\'', 1, {0x1, 0x1, 0x0, 0x0, 0x0}},
+    {' ', 2, {0x0, 0x0, 0x0, 0x0, 0x0}},
+  };
+
+  auto findGlyph = [&](char c) -> const MicroGlyph* {
+    if (c >= 'a' && c <= 'z') c = static_cast<char>(c - 'a' + 'A');
+    for (const auto& g : kFont) {
+      if (g.ch == c) return &g;
+    }
+    return &kFont[sizeof(kFont) / sizeof(kFont[0]) - 1];
+  };
+
+  int totalW = 0;
+  size_t n = strlen(text);
+  for (size_t i = 0; i < n; ++i) {
+    totalW += findGlyph(text[i])->w;
+    if (i + 1 < n) totalW += 1;
+  }
+
+  int x = (64 - totalW) / 2;
+  if (x < 1) x = 1;
+
+  for (size_t i = 0; i < n; ++i) {
+    const MicroGlyph* g = findGlyph(text[i]);
+    for (int row = 0; row < 5; ++row) {
+      uint8_t mask = g->rows[row];
+      for (int col = 0; col < g->w; ++col) {
+        if (mask & (1 << col)) {
+          matrix_->drawPixel(x + col, y + row, color);
+        }
+      }
+    }
+    x += g->w + 1;
+  }
 }
 
 void DisplayManager::showBootSplash() {
@@ -335,8 +413,7 @@ void DisplayManager::showBootSplash() {
   uint16_t frameCol = matrix_->color565(22, 85, 45);
   uint16_t mint     = matrix_->color565(30, 215, 96);
   uint16_t cream    = matrix_->color565(235, 225, 210);
-  uint16_t pink     = matrix_->color565(255, 115, 150);
-  uint16_t gold     = matrix_->color565(255, 205, 85);
+  uint16_t blush    = matrix_->color565(255, 130, 160);
 
   matrix_->drawRoundRect(1, 1, 62, 62, 7, frameCol);
   matrix_->drawPixel(0, 0, mint);
@@ -344,10 +421,11 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(0, 63, mint);
   matrix_->drawPixel(63, 63, mint);
 
-  drawVinylSprite(29, 24, 0);
-  drawMusicNoteSprite(45, 10, gold);
-  drawHeartSprite(10, 11, pink);
+  // Centered vinyl record (no heart or music note)
+  drawVinylSprite(32, 18, 0, 11);
 
+  // Smaller 5px-tall personalized owner label above SPOTIFY FRAME
+  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 34, blush);
   drawCenteredText("SPOTIFY", 42, mint);
   drawCenteredText("FRAME", 51, cream);
   unlock();

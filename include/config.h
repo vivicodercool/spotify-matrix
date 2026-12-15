@@ -35,6 +35,9 @@ namespace DisplayConfig {
   constexpr uint16_t PANEL_HEIGHT = 64;
   constexpr uint16_t PANEL_CHAIN  = 1;
 
+  // Personalized boot splash owner line (change before flashing Board #2!)
+  constexpr const char* OWNER_LABEL = "PHOEBE'S";
+
   constexpr uint8_t DEFAULT_BRIGHTNESS = 110; // 0..255
   constexpr uint8_t MIN_BRIGHTNESS     = 20;
   constexpr uint8_t MAX_BRIGHTNESS     = 240;

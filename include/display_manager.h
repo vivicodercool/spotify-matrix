@@ -61,7 +61,8 @@ private:
   uint16_t applyGamma565(uint16_t raw565) const;
   void blitBuffer(const uint16_t* buf);
   void drawCenteredText(const char* text, int16_t y, uint16_t color);
-  void drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep);
+  void drawMicroCenteredText(const char* text, int16_t y, uint16_t color);
+  void drawVinylSprite(int16_t cx, int16_t cy, uint8_t angleStep, int16_t radius = 12);
   void drawMusicNoteSprite(int16_t x, int16_t y, uint16_t color);
   void drawHeartSprite(int16_t x, int16_t y, uint16_t color);
   void drawSunSprite(int16_t cx, int16_t cy, uint16_t color);
