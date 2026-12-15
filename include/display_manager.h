@@ -30,6 +30,7 @@ public:
 
   void sleepDisplay();
   bool isSleeping() const { return sleeping_; }
+  bool hasCover() const { return hasCover_; }
 
 private:
   enum class AnimMode {

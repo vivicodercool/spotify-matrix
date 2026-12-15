@@ -96,12 +96,33 @@ namespace {
     }
   }
 
+  // Any button wakes a sleeping display; that press does nothing else
+  void wakeFromSleep() {
+    Serial.println("[Display] Button pressed; waking");
+    g_spotify.noteUserActivity();
+    if (g_display.hasCover()) {
+      g_display.redrawCachedCover();
+    } else {
+      g_display.showWaitingForMusicScreen();
+    }
+    g_spotify.forceImmediatePoll();
+  }
+
   void handleButtons() {
     if (millis() - g_lastBtnCheckMs < 35) return;
     g_lastBtnCheckMs = millis();
 
     bool upPressed   = (digitalRead(MatrixPins::BTN_UP) == LOW);
     bool downPressed = (digitalRead(MatrixPins::BTN_DOWN) == LOW);
+
+    if (g_display.isSleeping() &&
+        ((upPressed && !g_prevUpPressed) || (downPressed && !g_prevDownPressed))) {
+      wakeFromSleep();
+      g_downHoldTriggered = true; // swallow this press's release/long-hold
+      g_prevUpPressed   = upPressed;
+      g_prevDownPressed = downPressed;
+      return;
+    }
 
     // Rising edge on UP press
     if (upPressed && !g_prevUpPressed) {
@@ -315,9 +336,19 @@ void loop() {
         break;
 
       case PollResult::IDLE_PAUSED:
-        // Whenever music is paused or idle, keep the vinyl record always spinning & heart always jumping!
-        g_waitingForFirstSong = true;
-        g_display.showWaitingForMusicScreen();
+        // Paused: keep the last album cover up (or the record spinner if nothing has played yet),
+        // then sleep the panel after SLEEP_AFTER_IDLE_MS. A new song or a button press wakes it.
+        if (g_display.isSleeping() || g_tempQrActive || g_showingQrScreen) break;
+        if (g_spotify.idleForMs() >= PollConfig::SLEEP_AFTER_IDLE_MS) {
+          Serial.println("[Display] Paused/idle 3 min; sleeping");
+          g_display.sleepDisplay();
+        } else if (g_display.hasCover()) {
+          g_waitingForFirstSong = false;
+          if (g_display.isShowingWaitingScreen()) g_display.redrawCachedCover();
+        } else {
+          g_waitingForFirstSong = true;
+          g_display.showWaitingForMusicScreen();
+        }
         break;
 
       case PollResult::NEEDS_AUTH:

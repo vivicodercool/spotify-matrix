@@ -61,6 +61,8 @@ public:
   uint32_t lastActivePlayMs() const { return lastActivePlayMs_; }
   void resumeHaltedPolling();
   void forceImmediatePoll() { nextPollAtMs_ = 0; }
+  void noteUserActivity() { lastActivePlayMs_ = millis(); } // restarts the idle-sleep timer
+  uint32_t idleForMs() const { return millis() - lastActivePlayMs_; }
 
 private:
   Preferences* prefs_ = nullptr;

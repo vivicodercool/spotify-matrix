@@ -930,7 +930,7 @@ void DisplayManager::sleepDisplay() {
   if (!matrix_ || sleeping_) { unlock(); return; }
   sleeping_ = true;
   animMode_ = AnimMode::NONE;
-  clearCoverCache();
+  // Cover cache kept so a button press or resumed song can redraw it instantly
   matrix_->fillScreen(0);
   matrix_->setBrightness8(0);
   unlock();
