@@ -79,3 +79,6 @@ namespace PortalConfig {
   constexpr uint32_t    RESET_HOLD_MS = 5000; // Hold UP + DOWN for 5s on boot to factory reset
   constexpr uint32_t    WIFI_LOST_PORTAL_AFTER_MS = 300000; // Reopen setup hotspot after 5 min offline
 }
+
+// Marks an unattended background software reboot so setup() auto-advances past the splash screen
+void markSkipSplashOnNextBoot();

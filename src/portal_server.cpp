@@ -902,6 +902,7 @@ void PortalServer::wipeWifiAndReboot() {
   prefs_.remove("wifi_pass");
   WiFi.disconnect(true, true);
   delay(800);
+  markSkipSplashOnNextBoot();
   ESP.restart();
 }
 

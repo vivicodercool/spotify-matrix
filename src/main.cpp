@@ -8,6 +8,9 @@
 #include "spotify_client.h"
 
 namespace {
+  constexpr uint32_t kSkipSplashMagic = 0x534B4950UL; // 'SKIP'
+  RTC_NOINIT_ATTR uint32_t g_skipSplashMagic;
+
   Preferences g_prefs;
   DisplayManager g_display;
   SpotifyClient g_spotify;
@@ -45,25 +48,58 @@ namespace {
     }
   }
 
-  // The boot splash stays up until Up or Down is pressed. Holding both falls through to the
-  // factory-reset check, which needs them still held.
+  // The boot splash stays up until Up or Down is genuinely pressed (>=50 ms debounced).
+  // Holding both falls through to the factory-reset check, which needs them still held.
   void waitForButtonOnSplash() {
-    Serial.println("[Boot] Splash: waiting for Up or Down");
-    while (true) {
-      bool up   = digitalRead(MatrixPins::BTN_UP) == LOW;
-      bool down = digitalRead(MatrixPins::BTN_DOWN) == LOW;
-      if (up || down) {
-        // Give the other finger a moment in case this is the two-button factory reset
-        uint32_t start = millis();
-        while (millis() - start < 300) {
-          if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) return;
-          delay(10);
-        }
-        // Single press: wait for release so it isn't read as a brightness change later
-        while (digitalRead(MatrixPins::BTN_UP) == LOW || digitalRead(MatrixPins::BTN_DOWN) == LOW) delay(10);
+    Serial.println("[Boot] Splash: waiting for debounced Up or Down press");
+
+    // Ignore power-up & HUB75 DMA turn-on pin glitches, and wait for any pre-held single button
+    // to release first (unless both are held together for factory reset).
+    delay(120);
+    while (digitalRead(MatrixPins::BTN_UP) == LOW || digitalRead(MatrixPins::BTN_DOWN) == LOW) {
+      if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) {
         return;
       }
-      delay(20);
+      delay(15);
+    }
+
+    uint8_t heldSamples = 0;
+    while (true) {
+      bool up   = (digitalRead(MatrixPins::BTN_UP) == LOW);
+      bool down = (digitalRead(MatrixPins::BTN_DOWN) == LOW);
+      if (up || down) {
+        if (++heldSamples >= 5) { // 5 * 10 ms = 50 ms continuous hold -> real human press
+          // Give the other finger up to 250 ms in case this is the two-button factory reset
+          uint32_t start = millis();
+          while (millis() - start < 250) {
+            if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) {
+              return;
+            }
+            if (digitalRead(MatrixPins::BTN_UP) != LOW && digitalRead(MatrixPins::BTN_DOWN) != LOW) {
+              break;
+            }
+            delay(10);
+          }
+          // Wait for clean 30 ms release so this tap isn't read as a brightness change later
+          uint8_t releasedSamples = 0;
+          while (releasedSamples < 3) {
+            if (digitalRead(MatrixPins::BTN_UP) != LOW && digitalRead(MatrixPins::BTN_DOWN) != LOW) {
+              ++releasedSamples;
+            } else {
+              if (digitalRead(MatrixPins::BTN_UP) == LOW && digitalRead(MatrixPins::BTN_DOWN) == LOW) {
+                return;
+              }
+              releasedSamples = 0;
+            }
+            delay(10);
+          }
+          Serial.println("[Boot] Splash dismissed by button press");
+          return;
+        }
+      } else {
+        heldSamples = 0;
+      }
+      delay(10);
     }
   }
 
@@ -180,6 +216,10 @@ namespace {
   }
 }
 
+void markSkipSplashOnNextBoot() {
+  g_skipSplashMagic = kSkipSplashMagic;
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.setTxTimeoutMs(0); // Never block on USB-Serial FIFO when powered from a wall USB brick!
@@ -203,14 +243,16 @@ void setup() {
   checkFactoryResetOnBoot();
 
   g_display.showBootSplash();
-  // Wait for a button on every start except the frame's own restarts (Wi-Fi retry after a power
-  // cut, crash recovery): waiting there would leave it stuck on the splash. Plugging in can report
-  // as power-on, brown-out or USB reset depending on the supply, so don't rely on POWERON alone.
+  // Wait for a button on every power-up, USB plug-in, upload, reset tap, or factory wipe.
+  // Only skip when the frame explicitly marked an unattended self-restart (or recovered from a crash).
   const esp_reset_reason_t why = esp_reset_reason();
-  Serial.printf("[Boot] Reset reason %d\n", static_cast<int>(why));
-  const bool selfRestart = why == ESP_RST_SW || why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
-                           why == ESP_RST_TASK_WDT || why == ESP_RST_WDT;
-  if (!selfRestart) {
+  const bool crashRestart = (why == ESP_RST_PANIC || why == ESP_RST_INT_WDT ||
+                             why == ESP_RST_TASK_WDT || why == ESP_RST_WDT);
+  const bool skipSplashWait = (g_skipSplashMagic == kSkipSplashMagic) || crashRestart;
+  g_skipSplashMagic = 0;
+  Serial.printf("[Boot] Reset reason=%d skipSplashWait=%d\n",
+                static_cast<int>(why), skipSplashWait ? 1 : 0);
+  if (!skipSplashWait) {
     waitForButtonOnSplash();
   } else {
     delay(2350);
@@ -226,6 +268,7 @@ void setup() {
     // Timed out waiting for captive portal (e.g., power outage before router finished booting) -> retry
     g_display.showStatusMessage("WIFI", "Retrying...", nullptr, 0xFD20);
     delay(2000);
+    markSkipSplashOnNextBoot();
     ESP.restart();
   }
 
