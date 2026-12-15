@@ -6,20 +6,20 @@
 // Adafruit MatrixPortal S3 Hardware Pinout (64x64 HUB75 RGB Matrix)
 // ============================================================================
 namespace MatrixPins {
-  constexpr int8_t R1  = 42;
-  constexpr int8_t G1  = 41;
-  constexpr int8_t B1  = 40;
-  constexpr int8_t R2  = 38;
-  constexpr int8_t G2  = 39;
-  constexpr int8_t B2  = 37;
-  constexpr int8_t A   = 45;
-  constexpr int8_t B   = 36;
-  constexpr int8_t C   = 48;
-  constexpr int8_t D   = 35;
-  constexpr int8_t E   = 21; // Required for 64x64 (1/32 scan) panels
-  constexpr int8_t LAT = 47;
-  constexpr int8_t OE  = 14;
-  constexpr int8_t CLK = 2;
+  constexpr int8_t PIN_R1  = 42;
+  constexpr int8_t PIN_G1  = 41;
+  constexpr int8_t PIN_B1  = 40;
+  constexpr int8_t PIN_R2  = 38;
+  constexpr int8_t PIN_G2  = 39;
+  constexpr int8_t PIN_B2  = 37;
+  constexpr int8_t PIN_A   = 45;
+  constexpr int8_t PIN_B   = 36;
+  constexpr int8_t PIN_C   = 48;
+  constexpr int8_t PIN_D   = 35;
+  constexpr int8_t PIN_E   = 21; // Required for 64x64 (1/32 scan) panels
+  constexpr int8_t PIN_LAT = 47;
+  constexpr int8_t PIN_OE  = 14;
+  constexpr int8_t PIN_CLK = 2;
 
   // Built-in edge buttons (active LOW, require INPUT_PULLUP)
   constexpr uint8_t BTN_UP   = 6;

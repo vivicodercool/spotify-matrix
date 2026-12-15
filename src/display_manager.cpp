@@ -35,11 +35,11 @@ bool DisplayManager::begin(uint8_t initialBrightness) {
   initGammaLut();
 
   HUB75_I2S_CFG::i2s_pins pins = {
-    MatrixPins::R1, MatrixPins::G1, MatrixPins::B1,
-    MatrixPins::R2, MatrixPins::G2, MatrixPins::B2,
-    MatrixPins::A,  MatrixPins::B,  MatrixPins::C,
-    MatrixPins::D,  MatrixPins::E,
-    MatrixPins::LAT, MatrixPins::OE, MatrixPins::CLK
+    MatrixPins::PIN_R1,  MatrixPins::PIN_G1, MatrixPins::PIN_B1,
+    MatrixPins::PIN_R2,  MatrixPins::PIN_G2, MatrixPins::PIN_B2,
+    MatrixPins::PIN_A,   MatrixPins::PIN_B,  MatrixPins::PIN_C,
+    MatrixPins::PIN_D,   MatrixPins::PIN_E,
+    MatrixPins::PIN_LAT, MatrixPins::PIN_OE, MatrixPins::PIN_CLK
   };
 
   HUB75_I2S_CFG mxconfig(
@@ -291,7 +291,7 @@ bool DisplayManager::renderJpegCover(const uint8_t* jpegData, size_t jpegLen) {
   g_decodeWidth = scaledW;
   g_decodeHeight = scaledH;
 
-  jpeg->setPixelType(LITTLE_ENDIAN_PIXELS);
+  jpeg->setPixelType(RGB565_LITTLE_ENDIAN);
   bool ok = (jpeg->decode(0, 0, scaleOption) == 1);
   jpeg->close();
   delete jpeg;
