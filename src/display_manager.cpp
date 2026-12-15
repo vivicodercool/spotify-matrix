@@ -421,13 +421,10 @@ void DisplayManager::showBootSplash() {
   matrix_->drawPixel(0, 63, mint);
   matrix_->drawPixel(63, 63, mint);
 
-  // Centered vinyl record (no heart or music note)
-  drawVinylSprite(32, 18, 0, 11);
-
-  // Smaller 5px-tall personalized owner label above SPOTIFY FRAME
-  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 34, blush);
-  drawCenteredText("SPOTIFY", 42, mint);
-  drawCenteredText("FRAME", 51, cream);
+  // Centered 3-line personalized typography (16px top & bottom margin inside frame)
+  drawMicroCenteredText(DisplayConfig::OWNER_LABEL, 18, blush);
+  drawCenteredText("SPOTIFY", 28, mint);
+  drawCenteredText("FRAME", 39, cream);
   unlock();
 }
 
@@ -481,7 +478,9 @@ void DisplayManager::showWifiSetupScreen(const char* apSsid) {
   drawCenteredText("Join WiFi", 21, muted);
   drawCenteredText("Spotify", 32, cream);
   drawCenteredText("Matrix", 41, cream);
-  drawCenteredText("192.168.4.1", 52, mint);
+  matrix_->setCursor(0, 52);
+  matrix_->setTextColor(mint);
+  matrix_->print("192.168.4.1");
   (void)apSsid;
   unlock();
 }
