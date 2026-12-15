@@ -33,14 +33,17 @@ namespace {
   };
 
   std::vector<ScannedNet> scanNearby24Ghz() {
-    WiFi.mode(WIFI_OFF);
-    delay(150);
+    WiFi.persistent(false);
     WiFi.mode(WIFI_STA);
-    WiFi.disconnect(true, true);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
-    delay(120);
+    WiFi.disconnect(false, false); // Keep STA radio powered ON for scanning!
+    delay(150);
 
     int n = WiFi.scanNetworks(false, false);
+    if (n <= 0) {
+      delay(250);
+      n = WiFi.scanNetworks(false, false);
+    }
+    Serial.printf("[Portal] 2.4GHz scan found %d raw APs\n", n);
     std::vector<ScannedNet> nets;
     if (n > 0) {
       for (int i = 0; i < n; ++i) {
@@ -239,11 +242,19 @@ bool PortalServer::runCaptiveWifiSetup() {
     IPAddress apIp(192, 168, 4, 1);
     IPAddress subnet(255, 255, 255, 0);
 
+    WiFi.disconnect(false, false);
+    WiFi.mode(WIFI_OFF);
+    delay(200);
     WiFi.mode(WIFI_AP);
+    delay(100);
     WiFi.softAPConfig(apIp, apIp, subnet);
-    WiFi.softAP(PortalConfig::AP_SSID);
-    WiFi.setTxPower(WIFI_POWER_15dBm);
+    bool apStarted = WiFi.softAP(PortalConfig::AP_SSID);
     delay(150);
+    Serial.printf("[Portal] SoftAP '%s' started=%d IP=%s (%u unique SSIDs)\n",
+                  PortalConfig::AP_SSID,
+                  apStarted ? 1 : 0,
+                  WiFi.softAPIP().toString().c_str(),
+                  static_cast<unsigned>(networks.size()));
 
     DNSServer dns;
     dns.setErrorReplyCode(DNSReplyCode::NoError);
